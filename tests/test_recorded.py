@@ -227,3 +227,123 @@ def test_recording_contract_retains_captured_envelope(tmp_path):
     example["provenance"]["evidence_kind"] = "captured"
     path = write_bundle(tmp_path, example, payloads)
     assert invoke(path).stdout.strip() == "PASS field.recorded-run.v1"
+
+
+def test_missing_and_failing_method_plugins_are_rejected_and_registered_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from importlib.metadata import EntryPoint
+
+    import fieldkit.recorded as recorded_mod
+
+    manifest, payloads = example_inputs()
+    custom_method = "example.custom-score.v1"
+    for target in (manifest["evaluation"], manifest["evaluation"]["aggregates"]):
+        target["method"] = custom_method
+    manifest["provenance"]["scorer"] = custom_method
+    manifest["evaluation"]["aggregates"] = {
+        "denominator": 2,
+        "method": custom_method,
+        "passed": 1,
+    }
+
+    # 1. Missing plugin -> rejected
+    with pytest.raises(InvalidArtifact, match="unregistered"):
+        write_bundle(tmp_path / "missing-plugin", manifest, payloads)
+
+    # 2a. Plugin raising validation failure -> rejected
+    def _failing_plugin(m: dict, c: dict[str, bytes]) -> dict:
+        raise ValueError("plugin validation failed")
+
+    monkeypatch.setattr(
+        recorded_mod,
+        "entry_points",
+        lambda *, group: [
+            EntryPoint(name=custom_method, value="fake:fail", group=group)
+        ],
+    )
+    monkeypatch.setattr(EntryPoint, "load", lambda self: _failing_plugin)
+    with pytest.raises(InvalidArtifact, match="validation failed"):
+        write_bundle(tmp_path / "failing-plugin", manifest, payloads)
+
+    # 2b. Plugin returning mismatched aggregates -> rejected
+    monkeypatch.setattr(
+        EntryPoint,
+        "load",
+        lambda self: (lambda m, c: {"denominator": 2, "method": custom_method, "passed": 0}),
+    )
+    with pytest.raises(InvalidArtifact, match="aggregate mismatch"):
+        write_bundle(tmp_path / "mismatch-plugin", manifest, payloads)
+
+    # 2c. Valid registered plugin -> accepted
+    monkeypatch.setattr(
+        EntryPoint,
+        "load",
+        lambda self: (lambda m, c: {"denominator": 2, "method": custom_method, "passed": 1}),
+    )
+    ok_path = write_bundle(tmp_path / "valid-plugin", manifest, payloads)
+    assert verify(ok_path).manifest["evaluation"]["method"] == custom_method
+
+
+def test_bundle_without_trace_projection_is_accepted_and_mismatched_projection_rejected(
+    tmp_path: Path,
+) -> None:
+    # 3. Omitted projection (not null) is accepted
+    manifest, payloads = example_inputs()
+    manifest["payload"]["trace"].pop("projection")
+    payloads.pop("trace")
+    no_proj_path = write_bundle(tmp_path / "no-projection", manifest, payloads)
+    verified = verify(no_proj_path)
+    assert "projection" not in verified.manifest["payload"]["trace"]
+    assert invoke(no_proj_path).returncode == 0
+
+    # Null projection remains rejected
+    null_manifest, null_payloads = example_inputs()
+    null_manifest["payload"]["trace"]["projection"] = None
+    null_payloads.pop("trace")
+    with pytest.raises(InvalidArtifact):
+        write_bundle(tmp_path / "null-projection", null_manifest, null_payloads)
+
+    # 4. Present projection that disagrees with trace.events is still rejected
+    bad_manifest, bad_payloads = example_inputs()
+    trace_doc = json.loads(bad_payloads["trace"]["body"])
+    trace_doc["events"] = trace_doc["events"][:1]
+    bad_payloads["trace"]["body"] = canonical(trace_doc)
+    with pytest.raises(InvalidArtifact, match="trace projection mismatch"):
+        write_bundle(tmp_path / "mismatched-projection", bad_manifest, bad_payloads)
+
+
+@pytest.mark.parametrize(
+    "bad_seed",
+    [True, False, 1.5, -1, None, "", "   ", ["seed"], {"seed": "v1"}],
+)
+def test_public_seed_accepts_string_or_integer_and_rejects_other_types(
+    tmp_path: Path, bad_seed: object
+) -> None:
+    manifest, payloads = example_inputs()
+    manifest["provenance"]["public_seed"] = "example-seed-v1"
+    ok_dir = tmp_path / f"ok-{abs(hash(repr(bad_seed)))}"
+    if not ok_dir.exists():
+        path = write_bundle(ok_dir, manifest, payloads)
+        assert verify(path).manifest["provenance"]["public_seed"] == "example-seed-v1"
+
+    bad_manifest, _ = example_inputs()
+    bad_manifest["provenance"]["public_seed"] = bad_seed
+    from fieldkit.recorded import validate_run
+
+    with pytest.raises(InvalidArtifact):
+        validate_run(bad_manifest)
+
+
+def test_support_policy_v1_is_packaged_and_strict() -> None:
+    policy_path = (
+        Path(__file__).resolve().parents[1]
+        / "python/fieldkit/policies/support-policy.v1.json"
+    )
+    policy = read_json(policy_path.read_bytes())
+    assert policy["policy_id"] == "support-policy.v1"
+    assert policy["threshold_cents"] == 50000
+    assert policy["threshold_inclusive"] is True
+    assert policy["return_window_days"] == 30
+    assert policy["operations"] == ["credit", "return"]
+

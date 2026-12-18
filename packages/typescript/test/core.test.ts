@@ -99,3 +99,42 @@ it("rejects example labels and dates that claim a recording", () => {
   validate(contract, "recorded-run.v1.json");
   expect(new VerifiedRun(contract, new Map(), "0".repeat(64)).isRecorded).toBe(true);
 });
+
+it("enforces method plugin registry, optional trace projection and string seeds in TypeScript", () => {
+  const source = verify(join(fixtures, "recorded-trace-example/manifest.json"));
+  const baseInputs = () => Object.fromEntries(source.manifest.files.map((entry: any) => [entry.path, { body: source.read(entry.path), mime: entry.mime, role: entry.role }]));
+
+  // Omitted projection + string seed passes
+  const noProjManifest = structuredClone(source.manifest);
+  const traceFile = noProjManifest.payload.trace.projection.data.file;
+  delete noProjManifest.payload.trace.projection;
+  delete noProjManifest.files;
+  noProjManifest.provenance.public_seed = "example-seed-v1";
+  const inputsNoProj = baseInputs();
+  delete inputsNoProj[traceFile];
+  const dirNoProj = mkdtempSync(join(tmpdir(), "field-kit-noproj-"));
+  const pathNoProj = writeBundle(dirNoProj, noProjManifest, inputsNoProj);
+  expect(verify(pathNoProj).manifest.provenance.public_seed).toBe("example-seed-v1");
+
+  // Invalid seed types rejected
+  for (const invalidSeed of [true, false, 1.25, -1, null, "", "  ", [], {}]) {
+    const m = structuredClone(source.manifest);
+    m.provenance.public_seed = invalidSeed;
+    expect(() => validate(m, "example-run.v1.json")).toThrow();
+  }
+
+  // Unregistered method fails closed; registered custom method passes; failing custom method fails
+  const customMethod = "example.custom-score.v1";
+  const customManifest = structuredClone(noProjManifest);
+  customManifest.evaluation.method = customMethod;
+  customManifest.provenance.scorer = customMethod;
+  customManifest.evaluation.aggregates = { denominator: 2, method: customMethod, passed: 1 };
+  const dirMissing = mkdtempSync(join(tmpdir(), "field-kit-missing-method-"));
+  expect(() => writeBundle(dirMissing, customManifest, structuredClone(inputsNoProj))).toThrow(/Unverified method/);
+  const dirFailing = mkdtempSync(join(tmpdir(), "field-kit-failing-method-"));
+  expect(() => writeBundle(dirFailing, customManifest, structuredClone(inputsNoProj), { methods: { [customMethod]: () => { throw new Error("bad"); } } })).toThrow();
+  const dirCustomOk = mkdtempSync(join(tmpdir(), "field-kit-custom-ok-"));
+  const pathCustomOk = writeBundle(dirCustomOk, customManifest, structuredClone(inputsNoProj), { methods: { [customMethod]: () => ({ denominator: 2, method: customMethod, passed: 1 }) } });
+  expect(() => verify(pathCustomOk)).toThrow(/Unverified method/);
+  expect(verify(pathCustomOk, { methods: { [customMethod]: () => ({ denominator: 2, method: customMethod, passed: 1 }) } }).manifest.evaluation.method).toBe(customMethod);
+});

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass
+from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,8 @@ from .common import (
 )
 
 SCHEMA_DIRECTORY = Path(__file__).parent / "schemas"
+RECORDED_METHODS_GROUP = "fieldkit.recorded_methods"
+RecordedMethodPlugin = Callable[[dict[str, Any], dict[str, bytes]], dict[str, Any]]
 
 
 def validate(value: Any, schema: str) -> None:
@@ -84,6 +88,30 @@ def recompute(raw: dict[str, Any]) -> dict[str, Any]:
         "unit": "cases",
         "method": "field.ticket-score.v1",
     }
+
+
+def verify_ticket_score_v1(manifest: dict[str, Any], contents: dict[str, bytes]) -> dict[str, Any]:
+    """Built-in recorded method verifier for field.ticket-score.v1."""
+    raw_path = manifest["evaluation"]["raw"]["file"]
+    raw = read_json(contents[raw_path])
+    declared = [(case["id"], case["split"]) for case in raw["cases"]]
+    if declared != [(case["id"], case["split"]) for case in manifest["evaluation"]["cases"]]:
+        raise InvalidArtifact("declared cases mismatch")
+    return recompute(raw)
+
+
+def resolve_recorded_method(method_id: str) -> RecordedMethodPlugin:
+    """Resolve a recorded evaluation method strictly through importlib.metadata entry points."""
+    matches = [
+        ep for ep in entry_points(group=RECORDED_METHODS_GROUP) if ep.name == method_id
+    ]
+    if len(matches) != 1:
+        raise InvalidArtifact("unregistered or duplicate recorded method")
+    loaded = matches[0].load()
+    if not callable(loaded):
+        raise InvalidArtifact("invalid recorded method plugin")
+    plugin: RecordedMethodPlugin = loaded
+    return plugin
 
 
 @dataclass(frozen=True)
@@ -173,14 +201,26 @@ def verify(manifest_path: Path, release_path: Path | None = None) -> VerifiedRun
         visit(name)
     if visited != set(records):
         raise InvalidArtifact("unreachable evidence file")
-    raw_path = manifest["evaluation"]["raw"]["file"]
-    raw = read_json(contents[raw_path])
-    computed = recompute(raw)
-    if computed != manifest["evaluation"]["aggregates"]:
+
+    method_id = manifest["evaluation"]["method"]
+    if (
+        manifest["evaluation"]["aggregates"].get("method") != method_id
+        or manifest["provenance"]["scorer"] != method_id
+    ):
+        raise InvalidArtifact("recorded method mismatch")
+    if manifest["payload"]["ticket_score"] != manifest["evaluation"]["raw"]:
+        raise InvalidArtifact("ticket score mismatch")
+
+    plugin = resolve_recorded_method(method_id)
+    try:
+        computed = plugin(copy.deepcopy(manifest), dict(contents))
+    except InvalidArtifact:
+        raise
+    except Exception as error:
+        raise InvalidArtifact("recorded method validation failed") from error
+    if not isinstance(computed, dict) or computed != manifest["evaluation"]["aggregates"]:
         raise InvalidArtifact("aggregate mismatch")
-    declared = [(case["id"], case["split"]) for case in raw["cases"]]
-    if declared != [(case["id"], case["split"]) for case in manifest["evaluation"]["cases"]]:
-        raise InvalidArtifact("declared cases mismatch")
+
     payload = manifest["payload"]
     input_files = list(references(payload["input"]))
     inspected: set[str] = set()
@@ -192,13 +232,14 @@ def verify(manifest_path: Path, release_path: Path | None = None) -> VerifiedRun
         if records[name]["mime"] == "application/json":
             reject_oracle(read_json(contents[name]))
         input_files.extend(graph[name])
-    trace = read_json(contents[payload["trace"]["projection"]["data"]["file"]])
-    validate(trace, "trace.v1.json")
-    if trace["events"] != payload["trace"]["events"]:
-        raise InvalidArtifact("trace projection mismatch")
-    if payload["ticket_score"] != manifest["evaluation"]["raw"]:
-        raise InvalidArtifact("ticket score mismatch")
-    orders = [event["sequence"] for event in payload["trace"]["events"]]
+
+    trace_section = payload["trace"]
+    if "projection" in trace_section:
+        trace = read_json(contents[trace_section["projection"]["data"]["file"]])
+        validate(trace, "trace.v1.json")
+        if trace["events"] != trace_section["events"]:
+            raise InvalidArtifact("trace projection mismatch")
+    orders = [event["sequence"] for event in trace_section["events"]]
     if orders != list(range(len(orders))):
         raise InvalidArtifact("trace order mismatch")
     if payload["output"]["state"] != "completed" and not payload["output"]["error"]:
