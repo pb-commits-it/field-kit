@@ -118,6 +118,10 @@ class SessionAuthority:
             raise ValueError("origin must be an exact scheme://host[:port] with no trailing slash")
         if lifetime_s <= 0:
             raise ValueError("lifetime must be positive")
+        if not (0 <= ipv4_prefix <= 32 and 0 <= ipv6_prefix <= 128):
+            raise ValueError("prefix lengths must be 0-32 for IPv4 and 0-128 for IPv6")
+        if busy_timeout_ms < 0:
+            raise ValueError("busy timeout must not be negative")
         self.path = path
         self.origin = origin
         self.lifetime_ms = lifetime_s * 1000

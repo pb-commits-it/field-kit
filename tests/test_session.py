@@ -179,3 +179,23 @@ def test_registry_paths_with_uri_characters(tmp_path: Path) -> None:
     a.open()
     assert (tmp_path / "a?b#c%d" / "registry.db").exists()
     a.close()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"ipv4_prefix": -1},
+        {"ipv4_prefix": 33},
+        {"ipv6_prefix": -1},
+        {"ipv6_prefix": 129},
+        {"busy_timeout_ms": -1},
+    ],
+)
+def test_prefix_lengths_and_busy_timeout_are_checked_when_built(
+    tmp_path: Path, bad: dict[str, int]
+) -> None:
+    budget = Budget(per_address=1, per_prefix=1, aggregate=1, window_s=60)
+    with pytest.raises(ValueError):
+        SessionAuthority(tmp_path / "r.db", origin=ORIGIN, lifetime_s=60, budget=budget, **bad)
+    edges = {"ipv4_prefix": 0, "ipv6_prefix": 128, "busy_timeout_ms": 0}
+    SessionAuthority(tmp_path / "r.db", origin=ORIGIN, lifetime_s=60, budget=budget, **edges)
