@@ -45,9 +45,28 @@ def gh(*args: str, body: Any = None) -> Any:
         text=True,
     )
     if result.returncode != 0:
-        match = re.search(r"\(HTTP (\d{3})\)", result.stderr)
-        raise ApiError(int(match.group(1)) if match else None)
+        raise ApiError(refusal_status(result.stdout, result.stderr))
     return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+def refusal_status(stdout: str, stderr: str) -> int | None:
+    """The HTTP status of a refused call; None when it cannot be read exactly.
+
+    gh usually ends its error line with "(HTTP 422)". Some refusals carry only GitHub's
+    message and "(Validation Failed)", and the status is then the string field of the
+    JSON error body that gh prints on stdout.
+    """
+    match = re.search(r"\(HTTP (\d{3})\)", stderr)
+    if match:
+        return int(match.group(1))
+    try:
+        body = json.loads(stdout)
+    except ValueError:
+        return None
+    status = body.get("status") if isinstance(body, dict) else None
+    if isinstance(status, str) and re.fullmatch(r"\d{3}", status):
+        return int(status)
+    return None
 
 
 def tolerated(error: ValueError, private: bool) -> dict[str, Any]:

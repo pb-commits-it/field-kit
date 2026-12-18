@@ -151,6 +151,65 @@ def test_api_refusal_keeps_only_the_http_status(controls, monkeypatch, tmp_path)
     assert failed.value.status is None
 
 
+def test_api_refusal_status_comes_from_the_error_body_when_stderr_has_no_code(
+    controls, monkeypatch, tmp_path
+):
+    # gh writes some refusals as "gh: <message> (Validation Failed)" with no HTTP code;
+    # the status is then only in the JSON error body it prints on stdout.
+    executable = tmp_path / "gh"
+    executable.write_text(
+        "#!/bin/sh\n"
+        'echo \'{"message":"Validation Failed","errors":["response text that must stay local"],'
+        '"documentation_url":"https://docs.github.com/rest","status":"422"}\'\n'
+        "echo 'gh: response text that must stay local (Validation Failed)' >&2\n"
+        "exit 1\n"
+    )
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    with pytest.raises(controls.ApiError) as refused:
+        controls.gh("api", "repos/pb-commits-it/example")
+    assert refused.value.status == 422
+    assert str(refused.value) == "API operation failed"
+    # A malformed or missing body status stays unknown, so nothing is tolerated.
+    for body in ['{"status":"4220"}', '{"status":422}', "not json", '["422"]']:
+        executable.write_text(
+            f"#!/bin/sh\necho '{body}'\necho 'gh: failed (Validation Failed)' >&2\nexit 1\n"
+        )
+        with pytest.raises(controls.ApiError) as unknown:
+            controls.gh("api", "repos/pb-commits-it/example")
+        assert unknown.value.status is None
+
+
+def test_private_fork_approval_refusal_without_stderr_code_is_recorded(
+    controls, monkeypatch, tmp_path
+):
+    """The shape GitHub returned for a new private repository: fork approval refused."""
+    api = FakeGitHub(controls)
+    original = api.__call__
+    real_gh = controls.gh
+
+    def gh(*args, body=None):
+        if "--method" in args and args[3].endswith("fork-pr-contributor-approval"):
+            return real_gh("api", "--method", "PUT", args[3])
+        return original(*args, body=body)
+
+    executable = tmp_path / "bin/gh"
+    executable.parent.mkdir()
+    executable.write_text(
+        "#!/bin/sh\n"
+        'echo \'{"message":"Validation Failed","status":"422"}\'\n'
+        "echo 'gh: Fork PR approval is not allowed for private repositories. (Validation Failed)' >&2\n"
+        "exit 1\n"
+    )
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{executable.parent}:{os.environ['PATH']}")
+    monkeypatch.setattr(controls, "gh", gh)
+    results = controls.apply_settings(api.repo, tmp_path / "evidence", private=True)
+    assert results["settings-fork-approval.json"] == "unavailable_while_private"
+    saved = json.loads((tmp_path / "evidence/settings-fork-approval.json").read_text())
+    assert saved == {"unavailable_while_private": True, "http_status": 422}
+
+
 @pytest.mark.parametrize(
     "scenario",
     [
