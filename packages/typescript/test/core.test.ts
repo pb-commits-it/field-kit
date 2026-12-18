@@ -1,0 +1,66 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { JSDOM } from "jsdom";
+import { describe, expect, it } from "vitest";
+import { canonical, parseJson } from "../src/common.js";
+import { labels, registerDemoLabel } from "../src/demo-label.js";
+import { checkText } from "../src/name-check.js";
+import { validate, verify, writeBundle } from "../src/recorded-run.js";
+import { generate } from "../src/synthetic.js";
+
+const fixtures = resolve("tests/fixtures");
+describe("shared contracts", () => {
+  it("matches the Python generator fixture byte for byte", () => {
+    expect(canonical(generate(7))).toBe(readFileSync(join(fixtures, "synthetic-example.json"), "utf8"));
+    expect(canonical(generate(8))).not.toBe(canonical(generate(7)));
+    expect(() => generate(-1)).toThrow();
+  });
+  it("validates and replays the shared example recording", () => {
+    const run = verify(join(fixtures, "recorded-trace-example/manifest.json"));
+    expect(run.manifest.evaluation.aggregates.denominator).toBe(2);
+    expect(run.events()[1].state).toBe("missing");
+    expect(() => run.read("unlisted.txt")).toThrow();
+    const malformed = structuredClone(run.manifest); malformed.extra = true;
+    expect(() => validate(malformed, "recorded-run.v1.json")).toThrow();
+  });
+  it("writes a new equivalent bundle without replacing files", () => {
+    const source = verify(join(fixtures, "recorded-trace-example/manifest.json"));
+    const inputs = Object.fromEntries(source.manifest.files.map((entry: any) => [entry.path, { body: source.read(entry.path), mime: entry.mime, role: entry.role }]));
+    const manifest = structuredClone(source.manifest); delete manifest.files;
+    const directory = mkdtempSync(join(tmpdir(), "field-kit-writer-"));
+    const path = writeBundle(directory, manifest, inputs);
+    expect(verify(path).manifest.evaluation).toEqual(source.manifest.evaluation);
+    expect(() => writeBundle(directory, manifest, inputs)).toThrow();
+  });
+  it("rejects duplicate keys, non-finite values and missing release receipts", () => {
+    expect(() => parseJson('{"a":1,"a":2}')).toThrow();
+    expect(() => parseJson('{"a":1e999}')).toThrow();
+    expect(() => verify(join(fixtures, "recorded-trace-example/manifest.json"), join(fixtures, "absent.json"))).toThrow();
+  });
+  it("fails closed for missing and resembling test-only private policies", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "field-kit-names-")), "test-only.txt");
+    expect(checkText("safe", path)).toBe(false);
+    writeFileSync(path, "Test Quasar LLC\n");
+    expect(checkText("fictional distributor example", path)).toBe(true);
+    for (const text of ["Tést Quasar Incorporated", "TEST-QUASAR", "test quazer"]) expect(checkText(text, path)).toBe(false);
+  });
+  it("labels planned, example, captured and visitor inputs distinctly", () => {
+    expect(labels("model").at(-1)).toBe("Planned model run");
+    expect(labels("model", { example: true }).at(-1)).toBe("Example model run");
+    expect(labels("model", { evidence: true }).at(-1)).toBe("Recorded model run");
+    expect(labels("visitor")).not.toContain("Synthetic data");
+  });
+  it("renders a functional web component and responds to attribute changes", () => {
+    const dom = new JSDOM("<!doctype html><body></body>");
+    Object.assign(globalThis, { HTMLElement: dom.window.HTMLElement });
+    registerDemoLabel(dom.window.customElements);
+    const element = dom.window.document.createElement("field-demo-label");
+    dom.window.document.body.append(element);
+    expect(element.textContent).toContain("Demo · fictional client");
+    element.setAttribute("kind", "visitor");
+    expect(element.textContent).toContain("processed temporarily");
+    expect(element.textContent).not.toContain("Synthetic data");
+    dom.window.close();
+  });
+});
