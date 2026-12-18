@@ -147,3 +147,11 @@ def test_bad_configuration_is_refused(tmp_path: Path) -> None:
         SessionAuthority(tmp_path / "r.db", origin="https://x.example", lifetime_s=0, budget=budget)
     with pytest.raises(ValueError):
         Budget(per_address=-1, per_prefix=1, aggregate=1, window_s=60)
+
+
+def test_network_keys_are_stable_keyed_and_group_by_prefix(auth: SessionAuthority) -> None:
+    a1, p1 = auth.network_keys("198.51.100.4")
+    a2, p2 = auth.network_keys("198.51.100.200")
+    assert a1 != a2 and p1 == p2 and len(a1) == 64
+    assert auth.network_keys("198.51.100.4") == (a1, p1)
+    assert "198.51.100" not in a1 + p1

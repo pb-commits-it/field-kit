@@ -226,6 +226,16 @@ class SessionAuthority:
     def _key_for(self, value: str) -> str:
         return hmac.new(self._key, value.encode(), hashlib.sha256).hexdigest()
 
+    def network_keys(self, address: str) -> tuple[str, str]:
+        """Keyed hashes of an address and its prefix, for a service's own per-source budgets.
+
+        The same keys the issuance budgets use; the raw address never needs to be stored anywhere.
+        """
+        addr, prefix = network_identity(
+            address, ipv4_prefix=self.ipv4_prefix, ipv6_prefix=self.ipv6_prefix
+        )
+        return self._key_for(addr), self._key_for(prefix)
+
     def mint(
         self, *, origin: str | None, address: str, presented: str | None, now_ms: int
     ) -> Minted:
