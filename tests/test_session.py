@@ -155,3 +155,9 @@ def test_network_keys_are_stable_keyed_and_group_by_prefix(auth: SessionAuthorit
     assert a1 != a2 and p1 == p2 and len(a1) == 64
     assert auth.network_keys("198.51.100.4") == (a1, p1)
     assert "198.51.100" not in a1 + p1
+
+
+def test_expiry_lookup_for_forwarded_metadata(auth: SessionAuthority) -> None:
+    m = auth.mint(origin=ORIGIN, address="203.0.113.7", presented=None, now_ms=T)
+    assert auth.expires_ms(m.session_hash) == m.expires_ms
+    assert auth.expires_ms("0" * 64) is None
