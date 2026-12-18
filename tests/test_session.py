@@ -161,3 +161,21 @@ def test_expiry_lookup_for_forwarded_metadata(auth: SessionAuthority) -> None:
     m = auth.mint(origin=ORIGIN, address="203.0.113.7", presented=None, now_ms=T)
     assert auth.expires_ms(m.session_hash) == m.expires_ms
     assert auth.expires_ms("0" * 64) is None
+
+
+def test_session_lookup_returns_hash_and_expiry_together(auth: SessionAuthority) -> None:
+    m = auth.mint(origin=ORIGIN, address="203.0.113.7", presented=None, now_ms=T)
+    assert auth.session(m.token, T + 1) == (m.session_hash, m.expires_ms)
+    assert auth.session(m.token, m.expires_ms) is None and auth.session(None, T) is None
+
+
+def test_registry_paths_with_uri_characters(tmp_path: Path) -> None:
+    a = SessionAuthority(
+        tmp_path / "a?b#c%d" / "registry.db",
+        origin=ORIGIN,
+        lifetime_s=60,
+        budget=Budget(per_address=1, per_prefix=1, aggregate=1, window_s=60),
+    )
+    a.open()
+    assert (tmp_path / "a?b#c%d" / "registry.db").exists()
+    a.close()
