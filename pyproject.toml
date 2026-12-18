@@ -12,6 +12,9 @@ dependencies = ["jsonschema==4.26.0", "cryptography==51.0.1", "PyYAML==6.0.5", "
 [project.scripts]
 field-kit = "fieldkit.cli:main"
 
+[project.entry-points."fieldkit.recorded_methods"]
+"field.ticket-score.v1" = "fieldkit.recorded:verify_ticket_score_v1"
+
 [dependency-groups]
 dev = ["ruff==0.17.8", "mypy==2.5.0", "pytest==9.2.0", "types-PyYAML==6.0.12.20261217", "types-jsonschema==4.26.0.20261006"]
 

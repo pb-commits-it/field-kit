@@ -141,31 +141,81 @@ def set_public(repo: str, repository_id: int, evidence: Path | None) -> None:
         raise ValueError("repository visibility readback differs")
 
 
-def review_policy() -> dict[str, str]:
+def _clean_identity(value: Any, error_message: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or value != value.strip()
+        or not value.isascii()
+        or not value.isprintable()
+    ):
+        raise ValueError(error_message)
+    return value
+
+
+def _load_strict_json(raw: bytes, error_message: str) -> Any:
     def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for key, value in pairs:
             if key in result:
-                raise ValueError("invalid local review policy")
+                raise ValueError(error_message)
             result[key] = value
         return result
 
-    path = Path.home() / ".config/field-deployment/review-policy.json"
-    policy = json.loads(path.read_bytes(), object_pairs_hook=unique)
-    if (
-        not isinstance(policy, dict)
-        or set(policy) != {"reviewer_family", "reviewer_model"}
-        or any(not isinstance(value, str) or not value.strip() for value in policy.values())
-    ):
+    def reject_constant(_value: str) -> Any:
+        raise ValueError(error_message)
+
+    try:
+        return json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique,
+            parse_constant=reject_constant,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise ValueError(error_message) from error
+
+
+def review_policy(path: Path | None = None) -> frozenset[tuple[str, str]]:
+    target = Path.home() / ".config/field-deployment/review-policy.json" if path is None else path
+    policy = _load_strict_json(target.read_bytes(), "invalid local review policy")
+    if not isinstance(policy, dict):
         raise ValueError("invalid local review policy")
-    return policy
+    keys = set(policy)
+    if keys == {"reviewer_family", "reviewer_model"}:
+        if any(not isinstance(value, str) or not value.strip() for value in policy.values()):
+            raise ValueError("invalid local review policy")
+        return frozenset({(policy["reviewer_family"], policy["reviewer_model"])})
+    if keys == {"version", "reviewers"}:
+        if type(policy["version"]) is not int or policy["version"] != 2:
+            raise ValueError("invalid local review policy")
+        reviewers = policy["reviewers"]
+        if not isinstance(reviewers, list) or not reviewers:
+            raise ValueError("invalid local review policy")
+        allowed: set[tuple[str, str]] = set()
+        seen_folded: set[tuple[str, str]] = set()
+        family_casing: dict[str, str] = {}
+        for entry in reviewers:
+            if not isinstance(entry, dict) or set(entry) != {"family", "model"}:
+                raise ValueError("invalid local review policy")
+            family = _clean_identity(entry["family"], "invalid local review policy")
+            model = _clean_identity(entry["model"], "invalid local review policy")
+            folded_family = family.casefold()
+            if family_casing.setdefault(folded_family, family) != family:
+                raise ValueError("invalid local review policy")
+            folded_pair = (folded_family, model.casefold())
+            if folded_pair in seen_folded:
+                raise ValueError("invalid local review policy")
+            seen_folded.add(folded_pair)
+            allowed.add((family, model))
+        return frozenset(allowed)
+    raise ValueError("invalid local review policy")
 
 
 def review_status(repo: str, number: int, review: Path) -> None:
     repo = repository(repo)
-    if number <= 0:
+    if type(number) is not int or number <= 0:
         raise ValueError("invalid pull request")
-    document = json.loads(review.read_text())
+    document = _load_strict_json(review.read_bytes(), "invalid review document")
     required = {
         "schema",
         "reviewed_sha",
@@ -174,18 +224,29 @@ def review_status(repo: str, number: int, review: Path) -> None:
         "reviewer_model",
         "verdict",
     }
-    if set(document) != required or document["schema"] != "field.review.v1":
-        raise ValueError("invalid review document")
-    if not re.fullmatch(r"[0-9a-f]{40}", document["reviewed_sha"]):
-        raise ValueError("invalid reviewed commit")
-    policy = review_policy()
     if (
-        document["reviewer_family"] != policy["reviewer_family"]
-        or document["reviewer_model"] != policy["reviewer_model"]
-        or not isinstance(document["builder_family"], str)
-        or not document["builder_family"].strip()
-        or document["builder_family"] == document["reviewer_family"]
+        not isinstance(document, dict)
+        or set(document) != required
+        or any(not isinstance(value, str) for value in document.values())
+        or document["schema"] != "field.review.v1"
     ):
+        raise ValueError("invalid review document")
+    if not re.fullmatch(r"[0-9a-f]{40}\Z", document["reviewed_sha"]):
+        raise ValueError("invalid reviewed commit")
+    allowed = review_policy()
+    builder_family = _clean_identity(
+        document["builder_family"], "review does not meet local policy"
+    )
+    reviewer_family = _clean_identity(
+        document["reviewer_family"], "review does not meet local policy"
+    )
+    reviewer_model = _clean_identity(
+        document["reviewer_model"], "review does not meet local policy"
+    )
+    if (
+        reviewer_family,
+        reviewer_model,
+    ) not in allowed or builder_family.casefold() == reviewer_family.casefold():
         raise ValueError("review does not meet local policy")
     if document["verdict"] not in {"PASS", "CHANGES_REQUESTED"}:
         raise ValueError("unknown verdict")
@@ -427,7 +488,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.operation == "review":
-            if len(args.arguments) != 2:
+            if len(args.arguments) != 2 or not re.fullmatch(r"[1-9][0-9]*\Z", args.arguments[0]):
                 raise ValueError("expected PR number and review JSON")
             review_status(args.repo, int(args.arguments[0]), Path(args.arguments[1]))
         else:
