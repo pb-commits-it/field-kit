@@ -119,7 +119,7 @@ def ruleset_matches(actual: dict, expected: dict) -> bool:
     )
 
 
-def apply_rulesets(repo: str, directory: Path) -> None:
+def apply_rulesets(repo: str, directory: Path, evidence: Path | None = None) -> None:
     repo = repository(repo)
     templates = [
         json.loads((directory / name).read_text()) for name in ["main.json", "release-tags.json"]
@@ -141,8 +141,66 @@ def apply_rulesets(repo: str, directory: Path) -> None:
             "api", "--method", "PUT" if matches else "POST", target, "--input", "-", body=template
         )
         observed = gh("api", endpoint + f"/{result['id']}")
+        save_readback(evidence, f"ruleset-{template['target']}.json", observed)
         if not ruleset_matches(observed, template):
             raise ValueError("ruleset readback differs")
+
+
+def save_readback(directory: Path | None, name: str, observed: Any) -> None:
+    if directory is not None:
+        directory.mkdir(parents=True, exist_ok=True)
+        with (directory / name).open("x") as stream:
+            stream.write(json.dumps(observed, indent=2) + "\n")
+
+
+def apply_settings(repo: str, evidence: Path | None = None) -> None:
+    """Public-repository controls from the documented repository and Actions REST APIs."""
+    repo = repository(repo)
+    account()
+    endpoint = f"repos/{repo}"
+    current = gh("api", endpoint)
+    if current.get("private") is not False or current.get("full_name") != repo:
+        raise ValueError("settings require the named public repository")
+    settings = {
+        "allow_merge_commit": True,
+        "allow_squash_merge": False,
+        "allow_rebase_merge": False,
+        "has_wiki": False,
+        "has_projects": False,
+        "security_and_analysis": {
+            "secret_scanning": {"status": "enabled"},
+            "secret_scanning_push_protection": {"status": "enabled"},
+        },
+    }
+    controls = [
+        ("PATCH", endpoint, settings, "settings-repository.json"),
+        (
+            "PUT",
+            endpoint + "/actions/permissions/workflow",
+            {
+                "default_workflow_permissions": "read",
+                "can_approve_pull_request_reviews": False,
+            },
+            "settings-workflow.json",
+        ),
+        (
+            "PUT",
+            endpoint + "/actions/permissions/fork-pr-contributor-approval",
+            {
+                "approval_policy": "all_external_contributors",
+            },
+            "settings-fork-approval.json",
+        ),
+    ]
+    for method, target, expected, filename in controls:
+        try:
+            gh("api", "--method", method, target, "--input", "-", body=expected)
+            observed = gh("api", target)
+        except ValueError:
+            raise ValueError(f"repository settings API failed: {filename}") from None
+        save_readback(evidence, filename, observed)
+        if not includes(observed, expected):
+            raise ValueError(f"repository settings readback differs: {filename}")
 
 
 def main() -> int:

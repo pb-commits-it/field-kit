@@ -1,73 +1,200 @@
-"""Draft initial-main procedure. External publication requires explicit human approval."""
+"""Initial-main publication and history connection after explicit owner approval."""
 
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import subprocess
 from pathlib import Path
 
-from github_controls import ACCOUNT, account, apply_rulesets, repository
+from github_controls import ACCOUNT, account, apply_rulesets, apply_settings, repository
 
 KIT = Path(__file__).resolve().parents[1]
 EMAIL = "288492227+pb-commits-it@users.noreply.github.com"
+DOCUMENTS = {"README.md", ".gitignore", "LICENSE"}
+IGNORE = b".env\n.venv/\n.toolchain/\nnode_modules/\n.build/\n"
+MERGE_MESSAGE = "Connect implementation history to initial main"
 
 
 def run(*args: str, cwd: Path) -> str:
     return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def prepare(target: Path, license_file: Path | None) -> None:
-    # TODO: Paul must choose a license. No license is supplied or inferred by this kit.
-    if license_file is None or not license_file.is_file() or not license_file.read_text().strip():
+def blob(target: Path, sha: str, path: str) -> bytes:
+    return subprocess.run(
+        ["git", "show", f"{sha}:{path}"], cwd=target, check=True, capture_output=True
+    ).stdout
+
+
+def readme(name: str) -> bytes:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+        raise ValueError("invalid repository name")
+    return f"# {name}\n\nImplementation follows through reviewed pull requests.\n".encode()
+
+
+def remote_url(repo: str) -> str:
+    return f"https://github.com/{repository(repo)}.git"
+
+
+def prepare(target: Path, license_file: Path | None, repo_name: str | None = None) -> None:
+    # TODO for each adoption: supply the exact license file selected by the owner.
+    if license_file is None or not license_file.is_file() or not license_file.read_bytes().strip():
         raise ValueError("Paul must select a license before preparing main")
     if target.exists():
         raise ValueError("bootstrap target must be a new directory")
-    license_text = license_file.read_text()
+    heading = readme(repo_name or target.name)
+    license_bytes = license_file.read_bytes()
     target.mkdir(parents=True)
     run("git", "init", "-b", "main", cwd=target)
     run(str(KIT / "scripts/install-guardrails.sh"), str(target), cwd=target)
-    (target / "README.md").write_text(
-        "# Project\n\nImplementation follows through reviewed pull requests.\n"
-    )
-    (target / ".gitignore").write_text(".env\n.venv/\n.toolchain/\nnode_modules/\n.build/\n")
-    (target / "LICENSE").write_text(license_text)
+    (target / "README.md").write_bytes(heading)
+    (target / ".gitignore").write_bytes(IGNORE)
+    (target / "LICENSE").write_bytes(license_bytes)
     run("git", "add", "--", "README.md", ".gitignore", "LICENSE", cwd=target)
     run("git", "commit", "-m", "Initialize project", cwd=target)
     # Installed guardrails deliberately remain untracked until the first reviewed PR.
 
 
-def publish(target: Path, repo: str, approved: bool) -> None:
+def bootstrap_root(target: Path, sha: str, name: str) -> None:
+    commits = run("git", "rev-list", "--parents", sha, cwd=target).splitlines()
+    if len(commits) != 1 or len(commits[0].split()) != 1:
+        raise ValueError("bootstrap requires only a root commit")
+    entries = run("git", "ls-tree", "-r", sha, cwd=target).splitlines()
+    if len(entries) != 3 or {line.split("\t")[-1] for line in entries} != DOCUMENTS:
+        raise ValueError("unexpected bootstrap content")
+    if any(not line.startswith("100644 blob ") for line in entries):
+        raise ValueError("bootstrap documents must be ordinary files")
+    expected = f"{ACCOUNT}\n{EMAIL}\n{ACCOUNT}\n{EMAIL}"
+    if run("git", "show", "-s", "--format=%an%n%ae%n%cn%n%ce", sha, cwd=target) != expected:
+        raise ValueError("bootstrap identity differs")
+    if blob(target, sha, "README.md") != readme(name) or blob(target, sha, ".gitignore") != IGNORE:
+        raise ValueError("bootstrap stub differs")
+    if not blob(target, sha, "LICENSE").strip():
+        raise ValueError("bootstrap license is empty")
+
+
+def publish(target: Path, repo: str, approved: bool, evidence: Path) -> None:
     if not approved:
         raise ValueError("explicit first-publication approval required")
     repo = repository(repo)
     if run("git", "branch", "--show-current", cwd=target) != "main":
         raise ValueError("bootstrap requires main")
-    commits = run("git", "rev-list", "--parents", "HEAD", cwd=target).splitlines()
-    if len(commits) != 1 or len(commits[0].split()) != 1:
-        raise ValueError("bootstrap requires only a root commit")
-    sha = commits[0]
-    if set(run("git", "ls-tree", "-r", "--name-only", "HEAD", cwd=target).splitlines()) != {
-        "README.md",
-        ".gitignore",
-        "LICENSE",
-    }:
-        raise ValueError("unexpected bootstrap content")
-    expected = f"{ACCOUNT}\n{EMAIL}\n{ACCOUNT}\n{EMAIL}"
-    if run("git", "show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD", cwd=target) != expected:
-        raise ValueError("bootstrap identity differs")
+    sha = run("git", "rev-parse", "HEAD", cwd=target)
+    bootstrap_root(target, sha, repo.split("/")[1])
     if run("git", "diff", "HEAD", "--", cwd=target):
         raise ValueError("tracked bootstrap files changed")
+    if evidence.exists() and any(evidence.iterdir()):
+        raise ValueError("publication evidence directory must be empty")
+    evidence.mkdir(parents=True, exist_ok=True)
     run(str(KIT / "scripts/install-guardrails.sh"), str(target), cwd=target)
     account()
-    remote = f"https://github.com/{repo}.git"
+    remote = remote_url(repo)
     if run("git", "ls-remote", remote, cwd=target):
         raise ValueError("remote must have no refs")
     run("git", "push", remote, "refs/heads/main:refs/heads/main", cwd=target)
-    # The only push precedes immediate application AND verified readback. Failure stops here.
-    apply_rulesets(repo, KIT / "templates/rulesets")
+    # No retry: the only push precedes immediate application AND verified readback.
+    apply_rulesets(repo, KIT / "templates/rulesets", evidence)
+    apply_settings(repo, evidence)
     observed = run("git", "ls-remote", remote, "refs/heads/main", cwd=target).split()
     if observed != [sha, "refs/heads/main"]:
         raise ValueError("initial main was not confirmed")
+    (evidence / "main.json").write_text(json.dumps({"repository": repo, "sha": sha}) + "\n")
+
+
+def guard_history(target: Path, sha: str, branch: str, denylist: Path | None) -> None:
+    interpreter = KIT / ".toolchain/guardrails/bin/python"
+    args = [
+        str(interpreter) if interpreter.is_file() else "python3",
+        str(KIT / "scripts/guardrails.py"),
+        "history",
+        sha,
+        "--private",
+        "--ref",
+        f"refs/heads/{branch}",
+    ]
+    if denylist is not None:
+        args.extend(["--denylist", str(denylist)])
+    run(*args, cwd=target)
+
+
+def connect(target: Path, repo: str, branch: str, denylist: Path | None = None) -> None:
+    repo = repository(repo)
+    if Path(run("git", "rev-parse", "--show-toplevel", cwd=target)).resolve() != target.resolve():
+        raise ValueError("connect must run at the repository root")
+    run("git", "check-ref-format", "--branch", branch, cwd=target)
+    if branch == "main" or run("git", "branch", "--show-current", cwd=target) != branch:
+        raise ValueError("connect requires the named implementation branch checked out")
+    if run("git", "status", "--porcelain", "--untracked-files=all", cwd=target):
+        raise ValueError("connect requires a clean working tree and index")
+    for key in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        if not run("git", "var", key, cwd=target).startswith(f"{ACCOUNT} <{EMAIL}> "):
+            raise ValueError("connect requires the personal noreply identity")
+    before = run("git", "rev-parse", "HEAD", cwd=target)
+    run("git", "fetch", "--no-tags", remote_url(repo), "refs/heads/main", cwd=target)
+    main = run("git", "rev-parse", "--verify", "FETCH_HEAD^{commit}", cwd=target)
+    bootstrap_root(target, main, repo.split("/")[1])
+    ancestry = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", main, before], cwd=target, capture_output=True
+    )
+    if ancestry.returncode == 0:
+        raise ValueError("branch already contains published main")
+    if ancestry.returncode != 1:
+        raise ValueError("cannot verify branch ancestry")
+    paths = set(run("git", "ls-tree", "-r", "--name-only", before, cwd=target).splitlines())
+    for name in DOCUMENTS:
+        path = target / name
+        if (path.exists() or path.is_symlink()) and (
+            name not in paths or path.is_symlink() or not path.is_file()
+        ):
+            raise ValueError(f"unowned or non-file branch document: {name}")
+    merged = {name: blob(target, main, name) for name in DOCUMENTS}
+    for name in DOCUMENTS & paths:
+        path = target / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"not an ordinary branch document: {name}")
+        body = blob(target, before, name)
+        if name == "LICENSE" and body != merged[name]:
+            raise ValueError("branch LICENSE differs from published main")
+        if name == "README.md":
+            merged[name] = body
+        elif name == ".gitignore":
+            # Exact lines, stable first occurrence, branch lines before main lines.
+            merged[name] = (
+                b"\n".join(dict.fromkeys(body.splitlines() + merged[name].splitlines())) + b"\n"
+            )
+    # Validate both histories before mutation, then the actual two-parent result.
+    guard_history(target, before, branch, denylist)
+    guard_history(target, main, branch, denylist)
+    result = subprocess.run(
+        [
+            "git",
+            "-c",
+            "rerere.enabled=false",
+            "merge",
+            "--no-commit",
+            "--no-ff",
+            "--allow-unrelated-histories",
+            "--no-overwrite-ignore",
+            main,
+        ],
+        cwd=target,
+        capture_output=True,
+    )
+    conflicts = set(run("git", "diff", "--name-only", "--diff-filter=U", cwd=target).splitlines())
+    if result.returncode not in (0, 1) or not conflicts <= DOCUMENTS:
+        raise ValueError("unexpected merge failure; inspect the preserved merge state")
+    if run("git", "rev-parse", "--verify", "MERGE_HEAD", cwd=target) != main:
+        raise ValueError("unexpected merge state")
+    for name, body in merged.items():
+        (target / name).write_bytes(body)
+    run("git", "add", "--", *sorted(DOCUMENTS), cwd=target)
+    run("git", "commit", "-m", MERGE_MESSAGE, cwd=target)
+    head = run("git", "rev-parse", "HEAD", cwd=target)
+    if run("git", "show", "-s", "--format=%P", head, cwd=target).split() != [before, main]:
+        raise ValueError("unexpected connected parents")
+    guard_history(target, head, branch, denylist)
+    print(json.dumps({"branch": branch, "before": before, "main": main, "head": head}))
 
 
 def main() -> int:
@@ -76,16 +203,29 @@ def main() -> int:
     local = commands.add_parser("prepare")
     local.add_argument("target", type=Path)
     local.add_argument("--license-file", type=Path)
+    local.add_argument("--repo-name")
     public = commands.add_parser("publish")
     public.add_argument("target", type=Path)
     public.add_argument("repo")
     public.add_argument("--first-publication-approved", action="store_true")
+    public.add_argument("--evidence-directory", type=Path, required=True)
+    connection = commands.add_parser("connect")
+    connection.add_argument("repo")
+    connection.add_argument("branch")
+    connection.add_argument("--denylist", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "prepare":
-            prepare(args.target.resolve(), args.license_file)
+            prepare(args.target.resolve(), args.license_file, args.repo_name)
+        elif args.command == "publish":
+            publish(
+                args.target.resolve(),
+                args.repo,
+                args.first_publication_approved,
+                args.evidence_directory.resolve(),
+            )
         else:
-            publish(args.target.resolve(), args.repo, args.first_publication_approved)
+            connect(Path.cwd(), args.repo, args.branch, args.denylist)
         print("PASS")
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
