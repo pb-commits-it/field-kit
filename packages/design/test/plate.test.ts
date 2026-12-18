@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { PLATE_SELECTOR, PLATE_TEXT, plateHTML } from '../src/plate.ts';
@@ -51,10 +51,11 @@ test('plate.css styles both the field-demo-label element and the fallback, screw
 const MERGED = fileURLToPath(new URL('../../typescript/src/demo-label.ts', import.meta.url));
 const elementPath = process.env['FIELD_KIT_DEMO_LABEL'] ?? (existsSync(MERGED) ? MERGED : undefined);
 
-test(
+if (!elementPath) console.info("skipping the field-demo-label contract: F1's module isn't on this branch yet; set FIELD_KIT_DEMO_LABEL to check it");
+
+test.skipIf(!elementPath)(
   "F1's field-demo-label renders text the plate styles: it starts with the plate text and is a note",
-  { skip: elementPath ? false : "F1's demo-label module isn't on this branch yet; set FIELD_KIT_DEMO_LABEL to check it" },
-  async (t) => {
+  async () => {
     const mod = (await import(pathToFileURL(elementPath ?? '').href)) as {
       registerDemoLabel: (registry: CustomElementRegistry) => void;
     };
@@ -68,7 +69,7 @@ test(
         const el = dom.window.document.createElement('field-demo-label');
         el.setAttribute('kind', kind);
         dom.window.document.body.append(el);
-        t.diagnostic(`kind=${kind}: ${el.textContent}`);
+        console.info(`kind=${kind}: ${el.textContent}`);
         assert.ok(el.textContent?.startsWith(PLATE_TEXT), `kind=${kind}: ${el.textContent}`);
         assert.equal(el.getAttribute('role'), 'note');
         assert.ok(el.matches(PLATE_SELECTOR));

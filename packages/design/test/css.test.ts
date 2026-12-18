@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from 'vitest';
 
 const DIR = new URL('../css/', import.meta.url);
 const read = (f: string): string => readFileSync(new URL(f, DIR), 'utf8');

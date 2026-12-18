@@ -35,7 +35,7 @@
     "tokens": "node scripts/build-tokens.ts",
     "svg": "node scripts/build-svg.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test \"test/**/*.test.ts\"",
+    "test": "vitest run --maxWorkers=1",
     "check": "npm run typecheck && npm test"
   },
   "devDependencies": {
@@ -46,6 +46,7 @@
     "@types/jsdom": "21.1.7",
     "@types/node": "24.10.1",
     "jsdom": "26.1.0",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   }
 }

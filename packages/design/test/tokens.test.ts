@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { CSS_OUT, TS_OUT, loadTokens, renderCSS, renderTS, resolve, validate, type TokenSource } from '../scripts/build-tokens.ts';
 import { color, cssVars, pairs } from '../src/tokens.ts';
 

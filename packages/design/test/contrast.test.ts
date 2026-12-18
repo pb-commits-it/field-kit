@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { MIN_RATIO, contrastRatio, luminance, meetsMinimum, wcagGrade } from '../src/contrast.ts';
 import { pairs as declared, type TokenPair } from '../src/tokens.ts';
 
@@ -16,7 +16,7 @@ test('contrast maths matches the WCAG reference points', () => {
   assert.throws(() => luminance('red'), /not a #rgb/);
 });
 
-test('every pairing the tokens declare meets WCAG AA for its kind', (t) => {
+test('every pairing the tokens declare meets WCAG AA for its kind', () => {
   const rows: string[] = [];
   const failures: string[] = [];
   for (const p of pairs) {
@@ -24,7 +24,7 @@ test('every pairing the tokens declare meets WCAG AA for its kind', (t) => {
     rows.push(`${r.toFixed(2).padStart(6)}:1  ${p.kind.padEnd(7)} ${p.fg} on ${p.bg}  ${p.use}`);
     if (!meetsMinimum(p.kind, r)) failures.push(`${p.fg} on ${p.bg} is ${r.toFixed(2)}:1, under ${MIN_RATIO[p.kind]}:1 for ${p.kind}`);
   }
-  t.diagnostic(`${pairs.length} pairs\n${rows.join('\n')}`);
+  console.info(`${pairs.length} pairs\n${rows.join('\n')}`);
   assert.deepEqual(failures, []);
 });
 

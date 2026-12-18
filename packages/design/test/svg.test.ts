@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { SVG_DIR, svgFiles } from '../scripts/build-svg.ts';
 import { CLIENT_KEYS, FIELD_MARK, clientLogoSVG, clientMarkSVG, fieldLogoSVG, fieldMarkSVG, wordmarkSVG } from '../src/marks.ts';

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { font } from '../src/tokens.ts';
 
 const FONTS = new URL('../fonts/', import.meta.url);
@@ -109,10 +109,10 @@ test('every family the type tokens name first is a face the kit ships', () => {
   }
 });
 
-test('the fonts fit the byte budget', (t) => {
+test('the fonts fit the byte budget', () => {
   const sizes = Object.fromEntries(manifest.fonts.map((f) => [f.file, readFileSync(new URL(f.file, FONTS)).length]));
   const total = Object.values(sizes).reduce((a, b) => a + b, 0);
-  t.diagnostic(`total ${total} B of ${BUDGET.total}; hub first view ${HUB_FIRST_VIEW.reduce((s, f) => s + (sizes[f] ?? 0), 0)} B of ${BUDGET.hubFirstView}`);
+  console.info(`total ${total} B of ${BUDGET.total}; hub first view ${HUB_FIRST_VIEW.reduce((s, f) => s + (sizes[f] ?? 0), 0)} B of ${BUDGET.hubFirstView}`);
   assert.deepEqual(overBudget(sizes), []);
 });
 

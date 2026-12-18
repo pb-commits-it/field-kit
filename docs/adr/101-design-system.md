@@ -34,6 +34,7 @@ Two consumers need it first, on different stacks: the project 7 console (Preact,
 ## Consequences
 
 - Consumers import compiled JavaScript from `dist/`. `npm ci` in the package runs `prepare`, which compiles it; a consumer that links the package by path runs `npm ci` here first.
+- The tests use vitest 5.1.2, the runner and version the kit's TypeScript package pins. The kit's root `npm run test` runs vitest with its default file pattern, so after the branches merge it runs this package's tests too, alongside its own.
 - The package keeps its own lockfile. If the kit later declares npm workspaces at its root, it decides then whether this package joins them and its lockfile folds into the root one.
 - The project 7 console moves from direction 1's class names to the `fk-` classes when it ports the hub bar and plate.
 - A renamed client needs new wordmark outlines and a new `CLIENT_NAMES` entry; token names don't change.
