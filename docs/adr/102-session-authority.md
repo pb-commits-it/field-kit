@@ -16,5 +16,5 @@ Status: accepted for the project 7 build. It implements platform ADR 006's sessi
 
 ## Consequences
 
-- Project 4's stateless search `POST` can skip minting under its own G-ARCH. The authority has no opinion on routes.
+- Project 4's stateless search `POST` can skip minting under its own architecture. The authority has no opinion on routes.
 - nginx's `auth_request` subrequest calls a handler in the hosting service that uses `validate`. That handler belongs to the service, not to the kit.
