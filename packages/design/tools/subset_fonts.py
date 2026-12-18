@@ -33,19 +33,51 @@ FEATURES = ["kern", "liga", "calt", "tnum", "lnum", "case"]
 
 # (output, family, role, npm package, file in the package, axes pinned or limited, weights in @font-face)
 JOBS = [
-    ("instrument-sans-var.woff2", "Instrument Sans", "Hub type: pages, hub bar, links",
-     "@fontsource-variable/instrument-sans", "files/instrument-sans-latin-standard-normal.woff2",
-     {"wdth": 100, "wght": (400, 700)}, "400 700"),
-    ("martian-mono-var.woff2", "Martian Mono", "The plate, readouts, IDs and amounts (shared by every client)",
-     "@fontsource-variable/martian-mono", "files/martian-mono-latin-standard-normal.woff2",
-     {"wdth": 87.5, "wght": (300, 600)}, "300 600"),
-    ("big-shoulders-display-var.woff2", "Big Shoulders Display", "Client A display: headings, part names, tags",
-     "@fontsource-variable/big-shoulders-display", "files/big-shoulders-display-latin-wght-normal.woff2",
-     {"wght": (500, 900)}, "500 900"),
-    ("barlow-400.woff2", "Barlow", "Client A text, regular",
-     "@fontsource/barlow", "files/barlow-latin-400-normal.woff2", None, "400"),
-    ("barlow-600.woff2", "Barlow", "Client A text, semibold",
-     "@fontsource/barlow", "files/barlow-latin-600-normal.woff2", None, "600"),
+    (
+        "instrument-sans-var.woff2",
+        "Instrument Sans",
+        "Hub type: pages, hub bar, links",
+        "@fontsource-variable/instrument-sans",
+        "files/instrument-sans-latin-standard-normal.woff2",
+        {"wdth": 100, "wght": (400, 700)},
+        "400 700",
+    ),
+    (
+        "martian-mono-var.woff2",
+        "Martian Mono",
+        "The plate, readouts, IDs and amounts (shared by every client)",
+        "@fontsource-variable/martian-mono",
+        "files/martian-mono-latin-standard-normal.woff2",
+        {"wdth": 87.5, "wght": (300, 600)},
+        "300 600",
+    ),
+    (
+        "big-shoulders-display-var.woff2",
+        "Big Shoulders Display",
+        "Client A display: headings, part names, tags",
+        "@fontsource-variable/big-shoulders-display",
+        "files/big-shoulders-display-latin-wght-normal.woff2",
+        {"wght": (500, 900)},
+        "500 900",
+    ),
+    (
+        "barlow-400.woff2",
+        "Barlow",
+        "Client A text, regular",
+        "@fontsource/barlow",
+        "files/barlow-latin-400-normal.woff2",
+        None,
+        "400",
+    ),
+    (
+        "barlow-600.woff2",
+        "Barlow",
+        "Client A text, semibold",
+        "@fontsource/barlow",
+        "files/barlow-latin-600-normal.woff2",
+        None,
+        "600",
+    ),
 ]
 
 
@@ -65,7 +97,12 @@ def names(src: Path) -> dict[str, str]:
     """The source font's own copyright, family and licence records (name IDs 0, 1, 13, 14, 16)."""
     table = TTFont(src, lazy=True)["name"]
     get = lambda i: (table.getDebugName(i) or "").strip()  # noqa: E731
-    return {"copyright": get(0), "family": get(16) or get(1), "license": get(13), "license_url": get(14)}
+    return {
+        "copyright": get(0),
+        "family": get(16) or get(1),
+        "license": get(13),
+        "license_url": get(14),
+    }
 
 
 def build(src: Path, axes: dict | None) -> bytes:
@@ -96,21 +133,26 @@ def main() -> None:
         # The package's LICENSE header doesn't always carry the face's copyright line, so the font's own record leads.
         licence = f"{package.split('/')[-1]}-OFL.txt"
         (LICENSES / licence).write_text(
-            f"Copyright notice in the font: {info['copyright']}\n\n" + (pkg_dir / "LICENSE").read_text()
+            f"Copyright notice in the font: {info['copyright']}\n\n"
+            + (pkg_dir / "LICENSE").read_text()
         )
-        records.append({
-            "file": out,
-            "family": family,
-            "weights": weights,
-            "role": role,
-            "copyright": info["copyright"],
-            "license": "OFL-1.1",
-            "license_file": f"licenses/{licence}",
-            "source": {"npm": package, "version": version, "file": rel},
-            "axes": {k: list(v) if isinstance(v, tuple) else v for k, v in (axes or {}).items()},
-            "bytes": len(data),
-            "sha256": hashlib.sha256(data).hexdigest(),
-        })
+        records.append(
+            {
+                "file": out,
+                "family": family,
+                "weights": weights,
+                "role": role,
+                "copyright": info["copyright"],
+                "license": "OFL-1.1",
+                "license_file": f"licenses/{licence}",
+                "source": {"npm": package, "version": version, "file": rel},
+                "axes": {
+                    k: list(v) if isinstance(v, tuple) else v for k, v in (axes or {}).items()
+                },
+                "bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
         print(f"{out:34s} {len(data):7d} bytes")
     manifest = {
         "about": "Written by tools/subset_fonts.py. Every face is self-hosted, subset and under the SIL Open Font License 1.1.",
