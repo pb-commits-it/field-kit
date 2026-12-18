@@ -1,0 +1,9 @@
+[Unit]
+Description=Schedule the owned sandbox expiry sweep for @SLUG@
+
+[Timer]
+OnUnitActiveSec=@SWEEP_INTERVAL@
+Unit=field-@SLUG@-reset.service
+
+[Install]
+WantedBy=timers.target

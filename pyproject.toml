@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "field-kit"
+version = "0.1.0"
+description = "Shared evidence, synthetic fixtures and repository controls for fictional engagements"
+requires-python = ">=3.12,<3.14"
+dependencies = ["jsonschema==4.26.0", "cryptography==51.0.1", "PyYAML==6.0.5", "fonttools==4.61.1", "brotli==1.2.0"]
+
+[project.scripts]
+field-kit = "fieldkit.cli:main"
+
+[dependency-groups]
+dev = ["ruff==0.17.8", "mypy==2.5.0", "pytest==9.2.0", "types-PyYAML==6.0.12.20261217", "types-jsonschema==4.26.0.20261006"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/fieldkit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.mypy]
+strict = true
+files = ["python/fieldkit"]

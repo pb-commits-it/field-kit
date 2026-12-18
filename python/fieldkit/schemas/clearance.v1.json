@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "field.clearance.v1"
+    },
+    "candidate": {
+      "type": "string",
+      "minLength": 1
+    },
+    "policy": {
+      "const": "field.name-policy.v3"
+    },
+    "artifact_set_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "result": {
+      "const": "pass"
+    },
+    "key_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]{86}==$"
+    },
+    "release_id": {
+      "type": "string",
+      "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$"
+    }
+  },
+  "required": [
+    "schema",
+    "candidate",
+    "policy",
+    "artifact_set_sha256",
+    "result",
+    "key_id",
+    "signature",
+    "release_id"
+  ],
+  "additionalProperties": false
+}

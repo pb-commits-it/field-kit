@@ -1,0 +1,38 @@
+[Unit]
+Description=Fictional engagement service @SLUG@
+After=local-fs.target
+Requires=field-@SLUG@.socket
+
+[Service]
+Type=notify
+User=field-@SLUG@
+Group=field-@SLUG@
+Slice=field.slice
+WorkingDirectory=/opt/field/@SLUG@/current
+ExecStartPre=+/usr/bin/systemd-tmpfiles --create /etc/tmpfiles.d/field-@SLUG@.conf
+ExecStart=/opt/field/@SLUG@/current/.venv/bin/python -m @MODULE@ --socket-activation
+StateDirectory=field/@SLUG@
+StateDirectoryMode=0700
+RuntimeDirectory=field/@SLUG@
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/var/lib/field/@SLUG@ /run/field/@SLUG@
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+LimitCORE=0
+MemoryHigh=@MEMORY_HIGH@
+MemoryMax=@MEMORY_MAX@
+MemorySwapMax=0
+TasksMax=@TASKS_MAX@
+LimitNOFILE=@FILE_DESCRIPTORS@
+WatchdogSec=@WATCHDOG_SECONDS@
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

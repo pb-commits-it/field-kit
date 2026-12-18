@@ -1,5 +1,15 @@
-.env
 .venv/
 .toolchain/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 node_modules/
+dist/
+coverage/
 .build/
+*.egg-info/
+.DS_Store
+.venv313/
+.env
