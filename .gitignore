@@ -12,3 +12,4 @@ coverage/
 *.egg-info/
 .DS_Store
 .venv313/
+.env
