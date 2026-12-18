@@ -32,6 +32,7 @@ def scratch(source: Path, candidate: Path, destination: Path, nginx: str) -> Non
     (destination / "logs").mkdir(exist_ok=True)
     copied: dict[Path, Path] = {}
     active: set[Path] = set()
+    candidate_included = False
 
     def map_path(path: Path) -> Path:
         resolved = path.resolve()
@@ -49,14 +50,18 @@ def scratch(source: Path, candidate: Path, destination: Path, nginx: str) -> Non
         tokens = [token for token in TOKEN.finditer(text) if not token.group().startswith("#")]
         edits: list[tuple[int, int, str]] = []
         statement: list[re.Match[str]] = []
-        http_braces: list[int] = []
+        http_closes: list[int] = []
+        contexts: list[str] = []
         for token in tokens:
             value = token.group()
             if value == "{":
-                if statement and statement[0].group() == "http":
-                    http_braces.append(token.end())
+                contexts.append(statement[0].group() if statement else "")
                 statement = []
             elif value == "}":
+                if not contexts:
+                    raise ValueError("unbalanced configuration")
+                if contexts.pop() == "http":
+                    http_closes.append(token.start())
                 statement = []
             elif value == ";":
                 if statement:
@@ -103,20 +108,24 @@ def scratch(source: Path, candidate: Path, destination: Path, nginx: str) -> Non
             else:
                 statement.append(token)
         if main:
-            if len(http_braces) != 1:
+            if len(http_closes) != 1:
                 raise ValueError("expected one http block")
-            edits.append(
-                (
-                    http_braces[0],
-                    http_braces[0],
-                    f'\ninclude "{destination / "field-candidate.conf"}";\n',
+            if not candidate_included:
+                edits.append(
+                    (
+                        http_closes[0],
+                        http_closes[0],
+                        f'\ninclude "{destination / "field-candidate.conf"}";\n',
+                    )
                 )
-            )
         for start, end, replacement in sorted(edits, reverse=True):
             text = text[:start] + replacement + text[end:]
         return text
 
     def copy_config(path: Path) -> Path:
+        nonlocal candidate_included
+        # Replace the existing field vhost at its current include position.
+        replacing = path.absolute() == source / "conf.d/field.drbee.me.conf"
         path = path.resolve()
         if path in active:
             raise ValueError("include cycle")
@@ -125,7 +134,14 @@ def scratch(source: Path, candidate: Path, destination: Path, nginx: str) -> Non
         active.add(path)
         target = map_path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        updated = rewrite(path, path.read_text(), target, path == source / "nginx.conf")
+        if replacing:
+            candidate_included = True
+        updated = rewrite(
+            path,
+            candidate_text if replacing else path.read_text(),
+            target,
+            path == source / "nginx.conf",
+        )
         target.write_text(updated)
         copied[path] = target
         active.remove(path)
@@ -136,7 +152,8 @@ def scratch(source: Path, candidate: Path, destination: Path, nginx: str) -> Non
     candidate_target = destination / "field-candidate.conf"
     candidate_target.write_text(rewrite(candidate, candidate_text, candidate_target))
     result = subprocess.run(
-        [nginx, "-t", "-p", str(destination) + "/", "-c", str(config)], capture_output=True
+        [nginx, "-t", "-e", str(destination / "logs/bootstrap-error.log"), "-c", str(config)],
+        capture_output=True,
     )
     if result.returncode:
         raise ValueError("scratch syntax check failed")

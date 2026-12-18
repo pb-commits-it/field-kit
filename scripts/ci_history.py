@@ -30,9 +30,35 @@ def main() -> int:
             revision = f"{merge_base}..{head}"
         else:
             revision = head
-        return subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("guardrails.py")), "history", revision]
-        ).returncode
+        args = [sys.executable, str(Path(__file__).with_name("guardrails.py")), "history", revision]
+        ref = os.environ.get("GITHUB_REF", event.get("ref", ""))
+        if ref:
+            if not re.fullmatch(r"refs/(heads|tags|pull)/[^\s]+", ref):
+                raise ValueError("invalid event reference")
+            args += ["--ref", ref]
+            if ref.startswith("refs/tags/"):
+                tag = subprocess.run(
+                    ["git", "rev-parse", "--verify", ref],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                peeled = subprocess.run(
+                    ["git", "rev-parse", "--verify", ref + "^{commit}"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                event_commit = subprocess.run(
+                    ["git", "rev-parse", "--verify", head + "^{commit}"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                if peeled != event_commit:
+                    raise ValueError("tag differs from event")
+                args[3] = tag
+        return subprocess.run(args).returncode
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         print("FAIL")
         return 1

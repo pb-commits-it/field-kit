@@ -33,7 +33,7 @@
           "run": "scripts/setup.sh python"
         },
         {
-          "run": "mkdir -p .build\ngit show origin/main:release/trusted-clearance-keys.json > .build/trusted-clearance-keys.json\nuv run --locked field-kit clearance verify release/release.json --trusted-keys .build/trusted-clearance-keys.json"
+          "run": "mkdir -p .build\ngit show origin/main:release/trusted-clearance-keys.json > .build/trusted-clearance-keys.json\nuv run --locked field-kit clearance verify release/release.json --trusted-keys .build/trusted-clearance-keys.json --tag \"$GITHUB_REF_NAME\""
         }
       ]
     }

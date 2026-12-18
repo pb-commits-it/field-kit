@@ -13,3 +13,11 @@ The HTTP-only bootstrap precedes certificate issuance. The TLS template referenc
 At the later approved server preflight, `nginx-scratch-test.sh --candidate <rendered.conf> --scratch <new-directory>` copies the complete configuration tree and its effective includes into a private scratch directory, rewrites every include to that tree, redirects logs and pid paths there, adds the candidate and invokes the server's own `nginx -t -p ... -c ...`. Certificate and module paths remain read-only references to installed server assets. A local fixture test checks this script's behavior; it is not a passing server preflight.
 
 Before any human-applied switch, verify existing host/SNI/arcade routes, both composed rollbacks, socket groups after reload, the shared hash settings, all-lineage certificate renewal, effective cgroup/systemd isolation and measured resource headroom. No DNS, certificate, firewall, server or service change is authorized by these drafts.
+
+The scratch command preserves nginx's compiled prefix (no `-p` override), uses
+`-e` for its startup log, and retains relative module paths. An existing
+`conf.d/field.drbee.me.conf` is replaced only in the scratch copy, at its original
+include position. A first installation appends the candidate at the end of the
+http block, after the existing tuning and default hosts. The fixture asserts this
+ordering; it is not a real nginx/server test. The command-line behavior is defined
+by the [nginx switches reference](https://nginx.org/en/docs/switches.html).

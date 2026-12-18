@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,48 @@ from .name_check import DEFAULT_DENYLIST, POLICY_VERSION, check_bytes, check_can
 from .recorded import validate
 
 SCHEMA = "field.clearance.v1"
+MANIFEST = "release/release.json"
+RECEIPT = "release/clearance.json"
+
+
+def repository_root(path: Path) -> Path:
+    result = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return Path(result.stdout.strip()).resolve()
+
+
+def publication_paths(root: Path) -> list[str]:
+    """Inventory is derived independently, never selected by the release document."""
+    if root.resolve() != repository_root(root):
+        raise InvalidArtifact("publication root must be the repository root")
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        check=True,
+        capture_output=True,
+    )
+    names = set(result.stdout.decode("utf-8").split("\0")) - {"", MANIFEST, RECEIPT}
+    # The release directory is always published, including ignored build/download files.
+    release = root / "release"
+    if release.is_symlink():
+        raise InvalidArtifact("symlink in publication")
+    if release.exists():
+        for path in release.rglob("*"):
+            if path.is_symlink():
+                raise InvalidArtifact("symlink in publication")
+            if path.is_file():
+                names.add(path.relative_to(root).as_posix())
+    return sorted(names - {MANIFEST, RECEIPT})
+
+
+def release_name(value: str) -> bool:
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", value) is not None
+    )
 
 
 def inventory(root: Path, paths: list[str]) -> list[dict[str, Any]]:
@@ -34,6 +78,8 @@ def issue(
     private_key: Path,
     key_id: str,
     denylist: Path = DEFAULT_DENYLIST,
+    *,
+    release_id: str,
 ) -> dict[str, Any]:
     """Sign an exact text artifact inventory after the local private scan passes."""
     if not candidate.strip() or not key_id or check_candidate(candidate, denylist) != "pass":
@@ -42,6 +88,10 @@ def issue(
         root.resolve()
     ):
         raise InvalidArtifact("private inputs must be external")
+    if not release_name(release_id) or sorted(paths) != publication_paths(root):
+        raise InvalidArtifact("incomplete publication inventory or invalid release identity")
+    if not check_text(release_id, denylist):
+        raise InvalidArtifact("clearance failed")
     entries = inventory(root, paths)
     for entry in entries:
         if not check_text(entry["path"], denylist) or not check_bytes(
@@ -53,6 +103,7 @@ def issue(
         raise InvalidArtifact("unsupported signing key")
     payload = {
         "schema": SCHEMA,
+        "release_id": release_id,
         "candidate": candidate,
         "policy": POLICY_VERSION,
         "artifact_set_sha256": digest(canonical(entries)),
@@ -68,10 +119,12 @@ def verify_receipt(
     root: Path,
     paths: list[str],
     trusted_keys: dict[str, str],
+    release_id: str,
 ) -> None:
     validate(receipt, "clearance.v1.json")
     required = {
         "schema",
+        "release_id",
         "candidate",
         "policy",
         "artifact_set_sha256",
@@ -87,6 +140,10 @@ def verify_receipt(
         or receipt["result"] != "pass"
     ):
         raise InvalidArtifact("invalid clearance decision")
+    if receipt["release_id"] != release_id or not release_name(release_id):
+        raise InvalidArtifact("release identity changed")
+    if sorted(paths) != publication_paths(root):
+        raise InvalidArtifact("incomplete publication inventory")
     if receipt["candidate"] != candidate or not candidate.strip():
         raise InvalidArtifact("candidate changed")
     if receipt["artifact_set_sha256"] != digest(canonical(inventory(root, paths))):
@@ -102,23 +159,27 @@ def verify_receipt(
         raise InvalidArtifact("unauthenticated clearance") from error
 
 
-def verify_release(manifest_path: Path, trusted_keys_path: Path) -> None:
+def verify_release(manifest_path: Path, trusted_keys_path: Path, tag: str) -> None:
     """Tag CI binds both the signed clearance and exact publication inventory."""
-    root = manifest_path.parent
-    manifest = read_json(manifest_path.read_bytes())
+    root = repository_root(manifest_path.parent)
+    if manifest_path.absolute() != root / MANIFEST:
+        raise InvalidArtifact("release manifest must use the fixed repository path")
+    manifest = read_json(safe_path(root, MANIFEST).read_bytes())
     validate(manifest, "release.v1.json")
-    required = {"schema", "candidate", "artifacts", "clearance"}
+    required = {"schema", "release_id", "candidate", "artifacts", "clearance"}
     if (
         not isinstance(manifest, dict)
         or set(manifest) != required
         or manifest["schema"] != "field.release.v1"
     ):
         raise InvalidArtifact("invalid release manifest")
+    if manifest["release_id"] != tag or not release_name(tag):
+        raise InvalidArtifact("tag does not match release")
     clearance = manifest["clearance"]
     if not isinstance(clearance, dict) or set(clearance) != {"path", "bytes", "sha256"}:
         raise InvalidArtifact("invalid clearance binding")
     paths = [entry["path"] for entry in manifest["artifacts"]]
-    if clearance["path"] in paths or manifest_path.name in paths:
+    if clearance["path"] != RECEIPT or paths != publication_paths(root):
         raise InvalidArtifact("recursive release inventory")
     if manifest["artifacts"] != inventory(root, paths):
         raise InvalidArtifact("release artifact mismatch")
@@ -132,4 +193,4 @@ def verify_release(manifest_path: Path, trusted_keys_path: Path) -> None:
         or any(not isinstance(k, str) or not isinstance(v, str) for k, v in trusted.items())
     ):
         raise InvalidArtifact("trusted issuers not configured")
-    verify_receipt(read_json(receipt_bytes), manifest["candidate"], root, paths, trusted)
+    verify_receipt(read_json(receipt_bytes), manifest["candidate"], root, paths, trusted, tag)

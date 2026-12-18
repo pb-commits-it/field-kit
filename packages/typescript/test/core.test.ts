@@ -67,3 +67,13 @@ describe("shared contracts", () => {
     dom.window.close();
   });
 });
+
+it("matches Python suffix, multi-token resemblance and Unicode fixtures", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "field-kit-name-parity-")), "test-only.txt");
+  const cases = JSON.parse(readFileSync(join(fixtures, "name-modes.json"), "utf8"));
+  for (const sample of cases) {
+    writeFileSync(path, sample.policy + "\n");
+    expect(checkText(sample.text, path)).toBe(sample.content);
+    expect(checkCandidate(sample.candidate, path)).toBe(sample.decision);
+  }
+});

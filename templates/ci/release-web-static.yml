@@ -32,7 +32,7 @@
           "run": "npm ci --ignore-scripts --no-audit --no-fund"
         },
         {
-          "run": "mkdir -p .build\ngit show origin/main:release/trusted-clearance-keys.json > .build/trusted-clearance-keys.json\nnode scripts/verify-clearance.mjs release/release.json .build/trusted-clearance-keys.json"
+          "run": "mkdir -p .build\ngit show origin/main:release/trusted-clearance-keys.json > .build/trusted-clearance-keys.json\nnode scripts/verify-clearance.mjs release/release.json .build/trusted-clearance-keys.json \"$GITHUB_REF_NAME\""
         }
       ]
     }

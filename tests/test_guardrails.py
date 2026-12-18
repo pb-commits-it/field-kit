@@ -218,3 +218,99 @@ def test_install_fails_without_overwriting_existing_files(
     result = run(repo, env, str(ROOT / "scripts/install-guardrails.sh"), str(repo))
     assert result.returncode != 0
     assert target.read_text() == "existing custom hook\n"
+
+
+@pytest.mark.parametrize("kind", ["web-merge", "web-single", "wrong-author", "other-committer"])
+def test_web_flow_identity_requires_merge_and_personal_author(repository, kind):
+    repo, env, denylist = repository
+    first = commit(repo, env)
+    second = commit(repo, env, "next example\n")
+    tree = run(repo, env, "git", "rev-parse", "HEAD^{tree}").stdout.strip()
+    overrides = {"GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.com"}
+    if kind == "wrong-author":
+        overrides["GIT_AUTHOR_EMAIL"] = "wrong@example.invalid"
+    if kind == "other-committer":
+        overrides["GIT_COMMITTER_NAME"] = "Other"
+    parents = ["-p", second] + ([] if kind == "web-single" else ["-p", first])
+    sha = run(
+        repo, env | overrides, "git", "commit-tree", tree, *parents, data="Merge example\n"
+    ).stdout.strip()
+    result = push_check(repo, env, denylist, sha)
+    assert (result.returncode == 0) == (kind == "web-merge")
+    if kind == "wrong-author":
+        assert "enable email privacy" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "kind", ["valid", "tagger", "message", "private-message", "private-ref", "attributed-ref"]
+)
+def test_annotated_tag_checks_object_and_pushed_ref(repository, kind):
+    repo, env, denylist = repository
+    commit(repo, env)
+    name = "v0.1.0"
+    message = "Release example"
+    tag_env = env
+    if kind == "tagger":
+        tag_env = env | {"GIT_COMMITTER_EMAIL": "wrong@example.invalid"}
+    elif kind == "message":
+        message = "Generated " + "by " + "Claude"
+    elif kind == "private-message":
+        message = "PrivateTestQuasar"
+    elif kind == "private-ref":
+        name += "-PrivateTestQuasar"
+    elif kind == "attributed-ref":
+        name += "-" + "codex"
+    assert run(repo, tag_env, "git", "tag", "-a", name, "-m", message).returncode == 0
+    oid = run(repo, env, "git", "rev-parse", name).stdout.strip()
+    ref = "refs/tags/" + name
+    for args, data in [
+        (["pre-push", "--denylist", str(denylist)], f"{ref} {oid} {ref} {'0' * 40}\n"),
+        (["history", oid, "--ref", ref, "--private", "--denylist", str(denylist)], None),
+    ]:
+        result = run(repo, env, sys.executable, "scripts/guardrails.py", *args, data=data)
+        assert (result.returncode == 0) == (kind == "valid"), result.stdout
+        assert "PrivateTestQuasar" not in result.stdout + result.stderr
+
+
+def test_tag_ci_checks_annotation_even_when_event_sha_is_peeled(repository):
+    import json
+
+    repo, env, _ = repository
+    sha = commit(repo, env)
+    assert (
+        run(
+            repo,
+            env | {"GIT_COMMITTER_EMAIL": "wrong@example.invalid"},
+            "git",
+            "tag",
+            "-a",
+            "v0.1.0",
+            "-m",
+            "Release example",
+        ).returncode
+        == 0
+    )
+    event = repo / "event.json"
+    event.write_text(json.dumps({"before": "0" * 40, "after": sha, "ref": "refs/tags/v0.1.0"}))
+    result = run(
+        repo,
+        env | {"GITHUB_EVENT_PATH": str(event)},
+        sys.executable,
+        str(ROOT / "scripts/ci_history.py"),
+    )
+    assert result.returncode != 0
+
+
+def test_public_history_handles_technical_prose_and_non_utf8_fixture(repository):
+    repo, env, _ = repository
+    commit(repo, env, "Synthetic IDs are generated " + "by the seeded LCG.\n")
+    (repo / "example.ebcdic").write_bytes("EXAMPLE CLAIM 000123".encode("cp037"))
+    assert run(repo, env, "git", "add", "example.ebcdic").returncode == 0
+    assert run(repo, env, "git", "commit", "-m", "Add legacy encoding fixture").returncode == 0
+    assert (
+        run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD").returncode == 0
+    )
+    commit(repo, env, "Generated " + "by " + "Claude\n")
+    assert (
+        run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD").returncode != 0
+    )

@@ -1,0 +1,9 @@
+[
+  {"policy":"ZephyrCorp", "text":"We met Zephyr Corp yesterday", "content":false, "candidate":"Zephyr Corp", "decision":"fail"},
+  {"policy":"ZephyrCorp", "text":"Zephyr", "content":false, "candidate":"Zephyr", "decision":"fail"},
+  {"policy":"Zephyr Systems", "text":"Zephir Labs", "content":true, "candidate":"Zephir Labs", "decision":"review"},
+  {"policy":"Zephyr Systems", "text":"Zephir", "content":true, "candidate":"Zephir", "decision":"review"},
+  {"policy":"Zephyr Systems", "text":"Zefyr Labs", "content":true, "candidate":"Zefyr Labs", "decision":"review"},
+  {"policy":"TestQuasar", "text":"Pre\u20ddTestQuasar", "content":true, "candidate":"Pre\u20ddTestQuasar", "decision":"fail"},
+  {"policy":"TestQuasar", "text":"Test\u20ddQuasar", "content":false, "candidate":"Test\u20ddQuasar", "decision":"fail"}
+]

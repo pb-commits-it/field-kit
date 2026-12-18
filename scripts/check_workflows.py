@@ -30,8 +30,11 @@ def check(root: Path) -> bool:
     active: set[Path] = set()
 
     def inspect(path: Path, workflow: bool = True) -> None:
+        absolute = path.absolute()
+        if any(part.is_symlink() for part in [absolute, *absolute.parents]):
+            raise ValueError("symlink in workflow path")
         path = path.resolve()
-        if not path.is_relative_to(root.resolve()) or path in active or path.is_symlink():
+        if not path.is_relative_to(root.resolve()) or path in active:
             raise ValueError("invalid or recursive workflow reference")
         if path in visited:
             return
@@ -96,8 +99,7 @@ def check(root: Path) -> bool:
 
     try:
         for path in paths:
-            if path.resolve() not in visited:
-                inspect(path)
+            inspect(path)
         return True
     except (OSError, ValueError, TypeError):
         return False

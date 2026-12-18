@@ -94,6 +94,31 @@ def review_status(repo: str, number: int, review: Path) -> None:
         raise ValueError("review did not pass")
 
 
+def includes(actual: object, expected: object) -> bool:
+    """Allow server-added dictionary defaults; lists keep the requested membership."""
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(
+            key in actual and includes(actual[key], value) for key, value in expected.items()
+        )
+    if isinstance(expected, list):
+        return (
+            isinstance(actual, list)
+            and len(actual) == len(expected)
+            and all(sum(includes(observed, item) for observed in actual) == 1 for item in expected)
+        )
+    return type(actual) is type(expected) and actual == expected
+
+
+def ruleset_matches(actual: dict, expected: dict) -> bool:
+    return (
+        actual.get("bypass_actors") == []
+        and actual.get("enforcement") == "active"
+        and sorted(item.get("type", "") for item in actual.get("rules", []))
+        == sorted(item["type"] for item in expected["rules"])
+        and includes(actual, expected)
+    )
+
+
 def apply_rulesets(repo: str, directory: Path) -> None:
     repo = repository(repo)
     templates = [
@@ -116,7 +141,7 @@ def apply_rulesets(repo: str, directory: Path) -> None:
             "api", "--method", "PUT" if matches else "POST", target, "--input", "-", body=template
         )
         observed = gh("api", endpoint + f"/{result['id']}")
-        if any(observed.get(key) != value for key, value in template.items()):
+        if not ruleset_matches(observed, template):
             raise ValueError("ruleset readback differs")
 
 

@@ -60,8 +60,17 @@ def message_ok(data: bytes) -> bool:
 
 def diff_ok(data: bytes) -> bool:
     # Tool mentions in policy/tests are content, not attribution. Commit messages are stricter.
-    text = data.decode("utf-8", errors="strict")
-    return not ATTRIBUTION.search(text)
+    # Non-UTF8 fixture bytes are not attribution text. Private publication remains
+    # fail-closed in check_bytes; public history can inspect their ASCII diff lines.
+    text = data.decode("utf-8", errors="replace")
+    for line in text.splitlines():
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        if re.search(r"co-authored-by\s*:", line, re.I):
+            return False
+        if re.search(r"generated\s+(?:by|with)\b", line, re.I) and ASSISTANT.search(line):
+            return False
+    return True
 
 
 def fleet(hook: str, args: list[str], data: bytes | None) -> bool:
@@ -79,7 +88,48 @@ def commits(revisions: list[str]) -> list[str]:
     return git("rev-list", "--reverse", *revisions).decode().splitlines()
 
 
+def ref_ok(ref: str, private: bool, denylist: Path) -> bool:
+    return message_ok(ref.encode()) and (not private or check_text(ref, denylist))
+
+
+def tag_ok(revision: str, private: bool, denylist: Path) -> bool:
+    oid = git("rev-parse", "--verify", revision).decode().strip()
+    while git("cat-file", "-t", oid).strip() == b"tag":
+        raw = git("cat-file", "tag", oid)
+        header, message = raw.split(b"\n\n", 1)
+        fields = dict(line.split(b" ", 1) for line in header.splitlines())
+        if not fields.get(b"tagger", b"").startswith(f"{NAME} <{EMAIL}> ".encode()):
+            return False
+        if not message_ok(message) or not ref_ok(fields[b"tag"].decode(), private, denylist):
+            return False
+        if private and not check_bytes(message, denylist):
+            return False
+        scanner = Path.cwd() / ".toolchain/bin/gitleaks"
+        result = subprocess.run(
+            [
+                str(scanner) if scanner.is_file() else "gitleaks",
+                "stdin",
+                "--no-banner",
+                "--redact",
+                "--exit-code",
+                "1",
+            ],
+            input=raw,
+            capture_output=True,
+        )
+        if result.returncode:
+            return False
+        oid = fields[b"object"].decode()
+    return git("cat-file", "-t", oid).strip() == b"commit"
+
+
 def history(revisions: list[str], private: bool, denylist: Path) -> bool:
+    for revision in revisions:
+        if revision.startswith("^"):
+            continue
+        tip = revision.rsplit("..", 1)[-1]
+        if not tag_ok(tip, private, denylist):
+            return False
     sequence = commits(revisions)
     if not sequence:
         return True
@@ -88,7 +138,15 @@ def history(revisions: list[str], private: bool, denylist: Path) -> bool:
     seen: set[bytes] = set()
     for sha in sequence:
         fields = git("show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00%B", sha).split(b"\0", 4)
-        if fields[:4] != [NAME.encode(), EMAIL.encode(), NAME.encode(), EMAIL.encode()]:
+        parents = git("show", "-s", "--format=%P", sha).split()
+        author_ok = fields[:2] == [NAME.encode(), EMAIL.encode()]
+        committer_ok = fields[2:4] == [NAME.encode(), EMAIL.encode()]
+        web_merge = len(parents) >= 2 and fields[2:4] == [b"GitHub", b"noreply@github.com"]
+        if not author_ok or not (committer_ok or web_merge):
+            if web_merge and not author_ok:
+                print(
+                    "FAIL: merge author must use the personal noreply identity; enable email privacy"
+                )
             return False
         if not message_ok(fields[4]) or (private and not check_bytes(fields[4], denylist)):
             return False
@@ -106,6 +164,8 @@ def history(revisions: list[str], private: bool, denylist: Path) -> bool:
                 return False
             if oid not in seen:
                 body = git("cat-file", "blob", oid.decode())
+                if not diff_ok(b"+" + body.replace(b"\n", b"\n+")):
+                    return False
                 if private and not check_bytes(body, denylist):
                     return False
                 seen.add(oid)
@@ -132,6 +192,7 @@ def main() -> int:
     parser.add_argument("args", nargs="*")
     parser.add_argument("--denylist", type=Path, default=DEFAULT_DENYLIST)
     parser.add_argument("--private", action="store_true")
+    parser.add_argument("--ref")
     ns = parser.parse_args()
     try:
         original = Path(ns.args[0]).read_bytes() if ns.check == "commit-msg" else None
@@ -149,7 +210,9 @@ def main() -> int:
         elif ns.check == "pre-push":
             ok = True
             for line in (incoming or b"").decode().splitlines():
-                _, local, _, remote = line.split()
+                local_ref, local, remote_ref, remote = line.split()
+                if not all(ref_ok(ref, True, ns.denylist) for ref in [local_ref, remote_ref]):
+                    ok = False
                 if local == ZERO:
                     continue
                 if not re.fullmatch(r"[0-9a-f]{40}", local + ""):
@@ -164,7 +227,9 @@ def main() -> int:
         else:
             if not ns.args or any(arg.startswith("-") for arg in ns.args):
                 raise ValueError("range")
-            ok = history(ns.args, ns.private, ns.denylist)
+            ok = (not ns.ref or ref_ok(ns.ref, ns.private, ns.denylist)) and history(
+                ns.args, ns.private, ns.denylist
+            )
         print("PASS" if ok else "FAIL")
         return 0 if ok else 1
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):

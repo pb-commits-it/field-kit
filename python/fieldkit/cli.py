@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
-from .clearance import issue, verify_release
+from .clearance import RECEIPT, issue, publication_paths, verify_release
 from .common import InvalidArtifact, canonical
 from .name_check import DEFAULT_DENYLIST, check_candidate, check_text
 from .recorded import verify
@@ -22,11 +23,12 @@ def main(argv: list[str] | None = None) -> int:
     clearance = commands.add_parser("clearance").add_subparsers(dest="operation", required=True)
     release = clearance.add_parser("verify")
     release.add_argument("manifest", type=Path)
+    release.add_argument("--tag", required=True)
     release.add_argument("--trusted-keys", type=Path, required=True)
     issuer = clearance.add_parser("issue")
     issuer.add_argument("--candidate", required=True)
     issuer.add_argument("--root", type=Path, required=True)
-    issuer.add_argument("--artifact", action="append", required=True)
+    issuer.add_argument("--release-id", required=True)
     issuer.add_argument("--key", type=Path, required=True)
     issuer.add_argument("--key-id", required=True)
     issuer.add_argument("--denylist", type=Path, default=DEFAULT_DENYLIST)
@@ -40,12 +42,18 @@ def main(argv: list[str] | None = None) -> int:
             verify(args.manifest, args.release)
         elif args.command == "clearance":
             if args.operation == "verify":
-                verify_release(args.manifest, args.trusted_keys)
+                verify_release(args.manifest, args.trusted_keys, args.tag)
             else:
-                if args.out.resolve() in [(args.root / name).resolve() for name in args.artifact]:
+                if args.out.absolute() != args.root.absolute() / RECEIPT:
                     raise InvalidArtifact("receipt cannot clear itself")
                 receipt = issue(
-                    args.candidate, args.root, args.artifact, args.key, args.key_id, args.denylist
+                    args.candidate,
+                    args.root,
+                    publication_paths(args.root),
+                    args.key,
+                    args.key_id,
+                    args.denylist,
+                    release_id=args.release_id,
                 )
                 with args.out.open("xb") as stream:
                     stream.write(canonical(receipt))
@@ -62,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if verdict == "pass" else 1
         print("PASS")
         return 0
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError):
         # No exception text: an invalid public artifact can itself contain private material.
         print("FAIL")
         return 1

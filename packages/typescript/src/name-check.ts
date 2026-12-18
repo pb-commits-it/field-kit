@@ -2,10 +2,18 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const POLICY_VERSION = "field.name-policy.v2";
+export const POLICY_VERSION = "field.name-policy.v3";
 export const DEFAULT_DENYLIST = join(homedir(), ".config/field-deployment/denylist.txt");
 const suffixes = new Set(["inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation", "plc"]);
-const words = (text: string): string[] => (text.normalize("NFKC").toLowerCase().replaceAll("ß", "ss").normalize("NFKD").replace(/\p{M}/gu, "").match(/[\p{L}\p{N}]+/gu) ?? []).filter(w => !suffixes.has(w));
+function words(text: string): string[] {
+  const tokens = text.normalize("NFKC").toLowerCase().replaceAll("ß", "ss").replaceAll("ς", "σ").normalize("NFKD").replace(/\p{M}/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+  return tokens.filter(w => !suffixes.has(w)).map(token => {
+    for (const suffix of [...suffixes].sort((a, b) => b.length - a.length)) {
+      if (token.endsWith(suffix) && token.length - suffix.length >= 5) return token.slice(0, -suffix.length);
+    }
+    return token;
+  });
+}
 function distance(left: string, right: string): number {
   let row = Array.from({ length: right.length + 1 }, (_, i) => i);
   [...left].forEach((a, i) => { const next = [i + 1]; [...right].forEach((b, j) => next.push(Math.min(next[j] + 1, row[j + 1] + 1, row[j] + Number(a !== b)))); row = next; });
@@ -50,9 +58,13 @@ export function checkCandidate(candidate: string, denylist = DEFAULT_DENYLIST): 
       const target = entry.join("");
       if (boundaryMatch(tokens, target) || target.length >= 5 && compact.includes(target)) return "fail";
       if (entry.some(word => word.length >= 4 && tokens.includes(word))) return "fail";
-      const tolerance = target.length >= 9 ? 2 : target.length >= 5 ? 1 : 0;
-      if (Math.abs(compact.length - target.length) <= tolerance && distance(compact, target) <= tolerance) review = true;
-      if (target.length >= 5 && phonetic(compact) === phonetic(target)) review = true;
+      const targets = new Set([target, ...entry.filter(w => w.length >= 5)]);
+      const candidates = new Set([compact, ...tokens.filter(w => w.length >= 4)]);
+      for (const comparable of targets) for (const proposed of candidates) {
+        const tolerance = comparable.length >= 9 ? 2 : comparable.length >= 5 ? 1 : 0;
+        if (Math.abs(proposed.length - comparable.length) <= tolerance && distance(proposed, comparable) <= tolerance) review = true;
+        if (comparable.length >= 5 && phonetic(proposed) === phonetic(comparable)) review = true;
+      }
     }
     return review ? "review" : "pass";
   } catch { return "fail"; }

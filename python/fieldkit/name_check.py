@@ -7,15 +7,26 @@ import unicodedata
 from pathlib import Path
 from typing import Literal
 
-POLICY_VERSION = "field.name-policy.v2"
+POLICY_VERSION = "field.name-policy.v3"
 DEFAULT_DENYLIST = Path.home() / ".config/field-deployment/denylist.txt"
 _SUFFIXES = {"inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation", "plc"}
 
 
 def _words(text: str) -> list[str]:
-    decomposed = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text).casefold())
-    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
-    return [w for w in re.findall(r"[^\W_]+", plain) if w not in _SUFFIXES]
+    folded = unicodedata.normalize("NFKC", text).lower().replace("ß", "ss").replace("ς", "σ")
+    decomposed = unicodedata.normalize("NFKD", folded)
+    plain = "".join(c for c in decomposed if not unicodedata.category(c).startswith("M"))
+    tokens = re.findall(r"[^\W_]+", plain)
+    result = []
+    for token in tokens:
+        if token in _SUFFIXES:
+            continue
+        for suffix in sorted(_SUFFIXES, key=len, reverse=True):
+            if token.endswith(suffix) and len(token) - len(suffix) >= 5:
+                token = token[: -len(suffix)]
+                break
+        result.append(token)
+    return result
 
 
 def _distance(left: str, right: str) -> int:
@@ -92,14 +103,18 @@ def check_candidate(
                 return "fail"
             if any(word in words for word in entry if len(word) >= 4):
                 return "fail"
-            tolerance = 2 if len(target) >= 9 else 1 if len(target) >= 5 else 0
-            if (
-                abs(len(compact) - len(target)) <= tolerance
-                and _distance(compact, target) <= tolerance
-            ):
-                review = True
-            if len(target) >= 5 and _phonetic(compact) == _phonetic(target):
-                review = True
+            targets = {target, *(word for word in entry if len(word) >= 5)}
+            candidates = {compact, *(word for word in words if len(word) >= 4)}
+            for comparable in targets:
+                tolerance = 2 if len(comparable) >= 9 else 1 if len(comparable) >= 5 else 0
+                for proposed in candidates:
+                    if (
+                        abs(len(proposed) - len(comparable)) <= tolerance
+                        and _distance(proposed, comparable) <= tolerance
+                    ):
+                        review = True
+                    if len(comparable) >= 5 and _phonetic(proposed) == _phonetic(comparable):
+                        review = True
         return "review" if review else "pass"
     except (OSError, UnicodeError, ValueError):
         return "fail"

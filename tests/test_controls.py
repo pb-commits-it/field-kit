@@ -98,6 +98,11 @@ if '?per_page=' in endpoint: print('[]'); sys.exit(0)
 number=endpoint.rsplit('/',1)[-1]
 body=json.loads((folder/f'rule-{number}.json').read_text())
 if scenario=='readback-mismatch': body['enforcement']='disabled'
+for rule in body['rules']:
+ if scenario=='server-defaults' and 'parameters' in rule: rule['parameters']['server_default']=True
+ if scenario=='merge-method-mismatch' and rule['type']=='pull_request': rule['parameters']['allowed_merge_methods']=['merge','squash']
+if scenario=='bypass-added': body['bypass_actors']=[{'actor_id':1,'actor_type':'Integration','bypass_mode':'always'}]
+if scenario=='extra-rule': body['rules'].append({'type':'update'})
 print(json.dumps(body))
 """)
     executable.chmod(0o755)
@@ -176,6 +181,7 @@ def test_rulesets_mock_applies_and_reads_back(mock_api: tuple[dict[str, str], Pa
 def test_main_requires_pr_strict_checks_and_release_tags_are_locked() -> None:
     main = json.loads((ROOT / "templates/rulesets/main.json").read_text())
     types = {rule["type"]: rule for rule in main["rules"]}
+    assert types["pull_request"]["parameters"]["allowed_merge_methods"] == ["merge"]
     assert "pull_request" in types and "non_fast_forward" in types and "deletion" in types
     checks = types["required_status_checks"]["parameters"]
     assert checks["strict_required_status_checks_policy"]
@@ -243,3 +249,52 @@ def test_scaffold_selects_only_relevant_locks(tmp_path: Path, profile: str) -> N
     assert (tmp_path / "package-lock.json").exists() == (profile != "python")
     (tmp_path / ".github/workflows/ci.yml").write_text("existing content")
     assert command("scaffold_ci.py", profile, str(tmp_path)).returncode != 0
+
+
+@pytest.mark.parametrize("kind", ["file", "parent", "nested-action"])
+def test_workflow_policy_rejects_symlink_paths(tmp_path, kind):
+    folder = tmp_path / ".github/workflows"
+    folder.mkdir(parents=True)
+    workflow = json.loads((ROOT / "templates/ci/python.yml").read_text())
+    if kind == "file":
+        target = tmp_path / "workflow.json"
+        target.write_text(json.dumps(workflow))
+        (folder / "ci.yml").symlink_to(target)
+    elif kind == "parent":
+        actual = tmp_path / "actual"
+        actual.mkdir()
+        (actual / "ci.yml").write_text(json.dumps(workflow))
+        folder.rename(tmp_path / "unused-workflows")
+        folder.symlink_to(actual, target_is_directory=True)
+    else:
+        workflow["jobs"]["policy"]["steps"] = [{"uses": "./linked-action"}]
+        actual = tmp_path / "actual-action"
+        actual.mkdir()
+        (actual / "action.yml").write_text(
+            json.dumps(
+                {"runs": {"using": "composite", "steps": [{"run": "true", "shell": "bash"}]}}
+            )
+        )
+        (tmp_path / "linked-action").symlink_to(actual, target_is_directory=True)
+        (folder / "ci.yml").write_text(json.dumps(workflow))
+    assert command("check_workflows.py", str(tmp_path)).returncode != 0
+
+
+@pytest.mark.parametrize(
+    "scenario,passes",
+    [
+        ("server-defaults", True),
+        ("merge-method-mismatch", False),
+        ("bypass-added", False),
+        ("extra-rule", False),
+    ],
+)
+def test_ruleset_readback_accepts_defaults_but_not_policy_drift(mock_api, scenario, passes):
+    env, _ = mock_api
+    result = command(
+        "github_controls.py",
+        "rulesets",
+        "pb-commits-it/example",
+        env=env | {"MOCK_SCENARIO": scenario},
+    )
+    assert (result.returncode == 0) == passes

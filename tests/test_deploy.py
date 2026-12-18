@@ -34,11 +34,12 @@ def fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
 import json,sys
 from pathlib import Path
 arguments=sys.argv[1:]
-root=Path(arguments[arguments.index('-p')+1])
 config=Path(arguments[arguments.index('-c')+1])
+root=config.parent
+assert '-p' not in arguments and '-e' in arguments
 assert '-t' in arguments and config.parent==root
 assert (root/'field-candidate.conf').is_file()
-assert 'field-candidate.conf' in config.read_text()
+assert 'field-candidate.conf' in config.read_text() or 'field.drbee.me.conf' in config.read_text()
 (root/'fixture-command.json').write_text(json.dumps(arguments))
 """)
     binary.chmod(0o755)
@@ -137,3 +138,28 @@ def test_deployment_templates_encode_five_owners_and_static_routes() -> None:
         "Group=field-@SLUG@",
     ]:
         assert rule in unit
+
+
+def test_scratch_preserves_modules_order_and_replaces_existing_vhost(fixture, tmp_path):
+    source, candidate, binary = fixture
+    (source / "modules-enabled").mkdir()
+    (source / "modules-enabled/example.conf").write_text("load_module modules/ngx_example.so;\n")
+    config = source / "nginx.conf"
+    config.write_text("include modules-enabled/*.conf;\n" + config.read_text())
+    (source / "conf.d/00-http-tuning.conf").write_text("map_hash_bucket_size 128;\n")
+    original = source / "conf.d/field.drbee.me.conf"
+    original.write_text("server { server_name old.example.invalid; }\n")
+    scratch = tmp_path / "updated-scratch"
+    assert invoke(source, candidate, scratch, binary).returncode == 0
+    rendered = (scratch / "nginx.conf").read_text()
+    assert (
+        rendered.index("00-http-tuning.conf")
+        < rendered.index("default.conf")
+        < rendered.index("field.drbee.me.conf")
+    )
+    assert "field-candidate.conf" not in rendered
+    assert (scratch / "conf.d/field.drbee.me.conf").read_text() == candidate.read_text()
+    assert "old.example.invalid" in original.read_text()
+    assert (
+        scratch / "modules-enabled/example.conf"
+    ).read_text() == "load_module modules/ngx_example.so;\n"

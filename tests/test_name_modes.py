@@ -88,3 +88,11 @@ def test_candidate_review_returns_nonzero_without_disclosure(tmp_path: Path) -> 
         text=True,
     )
     assert result.returncode == 0 and result.stdout.strip() == "PASS"
+
+
+def test_shared_suffix_token_and_unicode_cases(tmp_path: Path) -> None:
+    policy = tmp_path / "test-only.txt"
+    for case in json.loads((ROOT / "tests/fixtures/name-modes.json").read_text()):
+        policy.write_text(case["policy"] + "\n")
+        assert check_text(case["text"], policy) == case["content"]
+        assert check_candidate(case["candidate"], policy) == case["decision"]
