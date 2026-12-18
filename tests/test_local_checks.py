@@ -82,12 +82,12 @@ def test_setup_rejects_staged_and_intermediate_new_content_without_disclosure(se
     (repo / "new.txt").write_text(variant + "\n")
     assert run(repo, env, "git", "add", "new.txt").returncode == 0
     staged = setup_check(repo, env, terms, "--staged")
-    assert staged.returncode != 0 and staged.stdout.strip() == "FAIL"
+    assert staged.returncode != 0 and staged.stdout.startswith("FAIL:")
     assert run(repo, env, "git", "commit", "-m", "Add temporary test content").returncode == 0
     (repo / "new.txt").write_text("Now ordinary content\n")
     assert run(repo, env, "git", "commit", "-am", "Replace temporary test content").returncode == 0
     result = setup_check(repo, env, terms, "HEAD")
-    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert result.returncode != 0 and result.stdout.startswith("FAIL:")
     assert variant not in result.stdout + result.stderr
 
 
@@ -139,7 +139,7 @@ def test_setup_check_fails_closed(setup_repo, failure):
             + '","schema":"field.setup-baseline.v1"}'
         )
     result = setup_check(repo, env, terms, "HEAD")
-    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert result.returncode != 0 and result.stdout.startswith("FAIL:")
 
 
 @pytest.mark.parametrize("policy", ["attribution-terms.txt", "setup-terms.txt"])
@@ -195,14 +195,14 @@ def test_ci_generic_attribution_checks_do_not_read_local_terms(repository):
         == 0
     )
     result = run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD")
-    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert result.returncode != 0 and result.stdout.startswith("FAIL:")
 
 
 def test_full_tree_check_includes_unchanged_legacy_text(setup_repo):
     repo, env, terms, _ = setup_repo
     assert setup_check(repo, env, terms, "HEAD").returncode == 0
     result = setup_check(repo, env, terms, "HEAD", "--tree")
-    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert result.returncode != 0 and result.stdout.startswith("FAIL:")
     (repo / "example.txt").write_text("Ordinary public content\n")
     assert run(repo, env, "git", "add", "example.txt").returncode == 0
     assert setup_check(repo, env, terms, "--staged", "--tree").returncode == 0

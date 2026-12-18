@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +25,7 @@ def repository(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     (policies / "attribution-terms.txt").write_text("TestWriterQuasar\nTestHelperNova\n")
     (policies / "setup-terms.txt").write_text("PrivateSetupQuasar\n")
     env = {
-        "PATH": os.environ["PATH"],
+        "PATH": str(ROOT / ".toolchain/bin") + os.pathsep + os.environ["PATH"],
         "HOME": str(home),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -86,7 +87,7 @@ def test_identity_passes_and_rejects_author_and_committer(
     assert run(repo, env, ".githooks/pre-commit").returncode == 0
     for variable in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"]:
         result = run(repo, env | {variable: "wrong@example.invalid"}, ".githooks/pre-commit")
-        assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+        assert result.returncode != 0 and result.stdout.startswith("FAIL:")
 
 
 @pytest.mark.parametrize(
@@ -115,7 +116,7 @@ def test_messages_reject_forbidden_original_even_after_prior_strips(
     result = run(repo, env, ".githooks/commit-msg", str(source))
     assert (repo / "prior-called").exists()
     assert source.read_text() == "Safe revised text\n"
-    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert result.returncode != 0 and result.stdout.startswith("FAIL:")
     source.write_text("Add useful feature\n")
     assert run(repo, env, ".githooks/commit-msg", str(source)).returncode == 0
 
@@ -190,8 +191,9 @@ def test_pre_push_failure_exits_nonzero(
     elif failure == "missing-list":
         denylist = denylist.parent / "absent"
     result = push_check(repo, env, denylist, sha)
-    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert result.returncode != 0 and result.stdout.startswith("FAIL:")
     assert "PrivateTestQuasar" not in result.stdout + result.stderr
+    assert "scope=revision " + sha in result.stdout
 
 
 def test_history_checks_intermediate_commits(repository: tuple[Path, dict[str, str], Path]) -> None:
@@ -199,6 +201,26 @@ def test_history_checks_intermediate_commits(repository: tuple[Path, dict[str, s
     commit(repo, env, "PrivateTestQuasar\n")
     clean = commit(repo, env, "safe final text\n")
     assert push_check(repo, env, denylist, clean).returncode != 0
+
+
+@pytest.mark.parametrize("scanner", ["missing", "failed"])
+def test_scanner_failure_reports_check_and_revision_without_subprocess_output(repository, scanner):
+    repo, env, _ = repository
+    sha = commit(repo, env)
+    tools = repo.parent / "isolated-tools"
+    tools.mkdir()
+    (tools / "git").symlink_to(shutil.which("git"))
+    if scanner == "failed":
+        executable = tools / "gitleaks"
+        executable.write_text('#!/bin/sh\necho "PrivateTestQuasar" >&2\nexit 7\n')
+        executable.chmod(0o755)
+    result = run(
+        repo, env | {"PATH": str(tools)}, sys.executable, "scripts/guardrails.py", "history", "HEAD"
+    )
+    assert result.returncode != 0
+    assert "history secret scanner" in result.stdout and sha in result.stdout
+    assert ("unavailable" if scanner == "missing" else "exit 7") in result.stdout
+    assert "PrivateTestQuasar" not in result.stdout + result.stderr
 
 
 def test_names_fail_closed_and_normalize(tmp_path: Path) -> None:

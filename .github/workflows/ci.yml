@@ -240,7 +240,7 @@
           }
         },
         {
-          "run": "scripts/setup.sh python"
+          "run": "scripts/setup.sh fullstack"
         },
         {
           "run": "uv run --locked --python \".toolchain/python/cpython-${FIELD_PYTHON}-linux-x86_64-gnu/bin/python3\" pytest"
