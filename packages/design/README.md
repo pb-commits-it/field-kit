@@ -51,3 +51,7 @@ npm run check     # typecheck, then every test
 ```
 
 The tests check that the CSS and TypeScript tokens match the JSON, that every declared pairing meets WCAG AA for its kind, that every SVG parses and is vector only, that the plate text is exactly "Demo · fictional client", and that the fonts match their records and fit a byte budget (72 KiB in all, 36 KiB for the hub's first view; the reasoning is in ADR 101). One test checks F1's `<field-demo-label>` element and is skipped by name until that module is on the same branch; set `FIELD_KIT_DEMO_LABEL` to its path to run it sooner.
+
+## Licence
+
+The package's code is MIT, like the rest of field-kit. The five fonts keep their own licence, the SIL Open Font License 1.1. The licence texts are in `fonts/licenses/`, and the upstream sources and versions are in `fonts/SOURCES.json`.
