@@ -117,13 +117,16 @@ it("enforces method plugin registry, optional trace projection and string seeds 
   expect(verify(pathNoProj).manifest.provenance.public_seed).toBe("example-seed-v1");
 
   // Invalid seed types rejected
-  for (const invalidSeed of [true, false, 1.25, -1, null, "", "  ", [], {}]) {
+  for (const invalidSeed of [true, false, 1.25, -1, null, "", "  ", "seed space", "\ufeffseed", [], {}]) {
     const m = structuredClone(source.manifest);
     m.provenance.public_seed = invalidSeed;
     expect(() => validate(m, "example-run.v1.json")).toThrow();
   }
 
-  // Unregistered method fails closed; registered custom method passes; failing custom method fails
+  // Built-in method override rejected
+  expect(() => verify(pathNoProj, { methods: { "field.ticket-score.v1": () => ({}) } })).toThrow(/Cannot override built-in method/);
+
+  // Unregistered method fails closed; registered custom method passes; failing custom method fails; contents are isolated
   const customMethod = "example.custom-score.v1";
   const customManifest = structuredClone(noProjManifest);
   customManifest.evaluation.method = customMethod;
@@ -136,5 +139,19 @@ it("enforces method plugin registry, optional trace projection and string seeds 
   const dirCustomOk = mkdtempSync(join(tmpdir(), "field-kit-custom-ok-"));
   const pathCustomOk = writeBundle(dirCustomOk, customManifest, structuredClone(inputsNoProj), { methods: { [customMethod]: () => ({ denominator: 2, method: customMethod, passed: 1 }) } });
   expect(() => verify(pathCustomOk)).toThrow(/Unverified method/);
-  expect(verify(pathCustomOk, { methods: { [customMethod]: () => ({ denominator: 2, method: customMethod, passed: 1 }) } }).manifest.evaluation.method).toBe(customMethod);
+
+  const verifiedCustom = verify(pathCustomOk, {
+    methods: {
+      [customMethod]: (_m, pluginContents) => {
+        const firstKey = pluginContents.keys().next().value!;
+        pluginContents.get(firstKey)![0] ^= 0xff;
+        (pluginContents as Map<string, Buffer>).set("injected.txt", Buffer.from("injected"));
+        return { denominator: 2, method: customMethod, passed: 1 };
+      },
+    },
+  });
+  expect(verifiedCustom.manifest.evaluation.method).toBe(customMethod);
+  expect(() => verifiedCustom.read("injected.txt")).toThrow(/Unlisted/);
+  const firstEntry = verifiedCustom.manifest.files[0];
+  expect(verifiedCustom.read(firstEntry.path).equals(source.read(firstEntry.path))).toBe(true);
 });

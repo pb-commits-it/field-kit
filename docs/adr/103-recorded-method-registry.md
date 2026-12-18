@@ -2,10 +2,10 @@
 
 Status: owner direction recorded 2026-12-18.
 
-Platform ADR 010 §3 establishes that standalone projects define their own
-project-specific scoring schemas and trace views rather than forcing every
-project's domain logic into `field-kit`, and that a bundle's trace consists of
-its ordered events and source references.
+Platform ADR 010 §1 establishes that standalone projects define their own
+project-specific scoring methods without hard-coding project identifiers in
+`field-kit`, while ADR 010 §3 defines the `llm.chat.v1` profile and specifies
+that a bundle's trace consists of its ordered events and source references.
 
 Both `field.recorded-run.v1` and `field.example-run.v1` remain unreleased in
 `0.1.0`. Because all three changes below relax earlier kit-only restrictions
@@ -15,16 +15,23 @@ schema version bump:
 1. **Method plugin registry (`fieldkit.recorded_methods`).** `evaluation.method`,
    `evaluation.aggregates.method` and `provenance.scorer` accept any strict
    versioned method identifier (`<namespace>.<name>.v<major>`) and must agree.
-   In Python, `recorded verify` resolves the method through
-   `importlib.metadata.entry_points(group="fieldkit.recorded_methods")` and
-   fails closed when no plugin (or more than one plugin) is installed, or when
-   the plugin's recomputation fails or disagrees with `evaluation.aggregates`.
-   `field.ticket-score.v1` remains registered as the kit's built-in method;
-   standalone repositories register their own method identifiers in their own
-   packages. In TypeScript, `verify` accepts an optional `methods` map alongside
-   the built-in `field.ticket-score.v1` verifier and fails closed with an
-   explicit `Unverified method: <method>` error whenever a bundle declares a
-   method with no registered verifier.
+   - **Python contract:** `recorded verify` resolves the method through
+     `importlib.metadata.entry_points(group="fieldkit.recorded_methods")`. Each
+     plugin is a callable `(manifest: dict[str, Any], contents: dict[str, bytes]) -> dict[str, Any]`
+     receiving defensive copies of the manifest and verified payload bytes and
+     returning the recomputed `evaluation.aggregates` object. Verification fails
+     closed (`InvalidArtifact`) when zero or multiple entry points match, when
+     entry-point import or execution fails, or when canonical JSON serialization
+     of the returned dict differs from `evaluation.aggregates`. `field.ticket-score.v1`
+     is registered in `[project.entry-points."fieldkit.recorded_methods"]` as the
+     kit's built-in method; standalone repositories register their own method IDs
+     in their own `pyproject.toml`.
+   - **TypeScript contract:** `verify(manifestPath, options)` accepts
+     `VerifyOptions.methods?: Record<string, RecordedMethodPlugin>` alongside the
+     built-in `field.ticket-score.v1` verifier, rejects attempts to override
+     built-in method IDs, passes cloned `manifest` and `Buffer` copies to the
+     plugin, and fails closed with `Unverified method: <method>` when no verifier
+     is registered for the bundle's method.
 2. **Optional `payload.trace.projection` (omitted when absent, never `null`).**
    Per ADR 010 §3, `payload.trace` requires `schema` and `events` (`0..N-1`
    contiguous sequence numbers and verified `source` file references). When
@@ -32,6 +39,7 @@ schema version bump:
    required. When `projection` is present, it must be a valid `field.trace.v1`
    projection object (not `null`) whose `events` match `payload.trace.events`.
 3. **String or integer `provenance.public_seed`.** `provenance.public_seed`
-   accepts either a non-negative safe integer or a non-empty, non-whitespace
-   string seed identifier, rejecting booleans, floats, `null`, empty strings and
-   structured values.
+   accepts either a non-negative safe integer or an ASCII identifier matching
+   `^[A-Za-z0-9][A-Za-z0-9._-]*$`, rejecting booleans, floats, `null`, empty or
+   whitespace strings, control/invisible characters, and structured values
+   identically across Python and ECMAScript.

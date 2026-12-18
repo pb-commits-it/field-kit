@@ -251,35 +251,56 @@ def test_missing_and_failing_method_plugins_are_rejected_and_registered_passes(
     with pytest.raises(InvalidArtifact, match="unregistered"):
         write_bundle(tmp_path / "missing-plugin", manifest, payloads)
 
-    # 2a. Plugin raising validation failure -> rejected
-    def _failing_plugin(m: dict, c: dict[str, bytes]) -> dict:
-        raise ValueError("plugin validation failed")
-
+    # 1b. Duplicate plugin registrations -> rejected
     monkeypatch.setattr(
         recorded_mod,
         "entry_points",
         lambda *, group: [
-            EntryPoint(name=custom_method, value="fake:fail", group=group)
+            EntryPoint(name=custom_method, value="fake:one", group=group),
+            EntryPoint(name=custom_method, value="fake:two", group=group),
         ],
     )
+    with pytest.raises(InvalidArtifact, match="duplicate"):
+        write_bundle(tmp_path / "dup-plugin", manifest, payloads)
+
+    # 1c. Broken import on EntryPoint.load() -> wrapped as InvalidArtifact
+    monkeypatch.setattr(
+        recorded_mod,
+        "entry_points",
+        lambda *, group: [
+            EntryPoint(name=custom_method, value="nonexistent_pkg_xyz:fn", group=group)
+        ],
+    )
+    with pytest.raises(InvalidArtifact, match="invalid recorded method plugin"):
+        write_bundle(tmp_path / "broken-import-plugin", manifest, payloads)
+
+    # 1d. Non-callable plugin object -> rejected
+    monkeypatch.setattr(EntryPoint, "load", lambda self: "not-callable")
+    with pytest.raises(InvalidArtifact, match="invalid recorded method plugin"):
+        write_bundle(tmp_path / "noncallable-plugin", manifest, payloads)
+
+    # 2a. Plugin raising validation failure -> rejected
+    def _failing_plugin(m: dict, c: dict[str, bytes]) -> dict:
+        raise ValueError("plugin validation failed")
+
     monkeypatch.setattr(EntryPoint, "load", lambda self: _failing_plugin)
     with pytest.raises(InvalidArtifact, match="validation failed"):
         write_bundle(tmp_path / "failing-plugin", manifest, payloads)
 
-    # 2b. Plugin returning mismatched aggregates -> rejected
+    # 2b. Plugin returning mismatched aggregates (including bool vs int) -> rejected
     monkeypatch.setattr(
         EntryPoint,
         "load",
-        lambda self: (lambda m, c: {"denominator": 2, "method": custom_method, "passed": 0}),
+        lambda self: lambda m, c: {"denominator": 2, "method": custom_method, "passed": True},
     )
     with pytest.raises(InvalidArtifact, match="aggregate mismatch"):
-        write_bundle(tmp_path / "mismatch-plugin", manifest, payloads)
+        write_bundle(tmp_path / "bool-vs-int-plugin", manifest, payloads)
 
     # 2c. Valid registered plugin -> accepted
     monkeypatch.setattr(
         EntryPoint,
         "load",
-        lambda self: (lambda m, c: {"denominator": 2, "method": custom_method, "passed": 1}),
+        lambda self: lambda m, c: {"denominator": 2, "method": custom_method, "passed": 1},
     )
     ok_path = write_bundle(tmp_path / "valid-plugin", manifest, payloads)
     assert verify(ok_path).manifest["evaluation"]["method"] == custom_method
@@ -315,35 +336,48 @@ def test_bundle_without_trace_projection_is_accepted_and_mismatched_projection_r
 
 @pytest.mark.parametrize(
     "bad_seed",
-    [True, False, 1.5, -1, None, "", "   ", ["seed"], {"seed": "v1"}],
+    [
+        True,
+        False,
+        1.5,
+        -1,
+        None,
+        "",
+        "   ",
+        "seed with spaces",
+        "\ufeffseed",
+        ["seed"],
+        {"seed": "v1"},
+    ],
 )
 def test_public_seed_accepts_string_or_integer_and_rejects_other_types(
     tmp_path: Path, bad_seed: object
 ) -> None:
-    manifest, payloads = example_inputs()
-    manifest["provenance"]["public_seed"] = "example-seed-v1"
-    ok_dir = tmp_path / f"ok-{abs(hash(repr(bad_seed)))}"
-    if not ok_dir.exists():
-        path = write_bundle(ok_dir, manifest, payloads)
-        assert verify(path).manifest["provenance"]["public_seed"] == "example-seed-v1"
-
-    bad_manifest, _ = example_inputs()
-    bad_manifest["provenance"]["public_seed"] = bad_seed
     from fieldkit.recorded import validate_run
 
+    manifest, payloads = example_inputs()
+    manifest["provenance"]["public_seed"] = "example-seed-v1"
+    path = write_bundle(tmp_path / "valid-seed", manifest, payloads)
+    written_manifest = read_json(path.read_bytes())
+    validate_run(written_manifest)
+    assert verify(path).manifest["provenance"]["public_seed"] == "example-seed-v1"
+
+    invalid_manifest = json.loads(canonical(written_manifest))
+    invalid_manifest["provenance"]["public_seed"] = bad_seed
     with pytest.raises(InvalidArtifact):
-        validate_run(bad_manifest)
+        validate_run(invalid_manifest)
 
 
 def test_support_policy_v1_is_packaged_and_strict() -> None:
-    policy_path = (
-        Path(__file__).resolve().parents[1]
-        / "python/fieldkit/policies/support-policy.v1.json"
+    from importlib.resources import files
+
+    policy_bytes = files("fieldkit").joinpath("policies/support-policy.v1.json").read_bytes()
+    policy = read_json(policy_bytes)
+    assert digest(canonical(policy)) == (
+        "26c4399f7ccf2b47cc7e509ffcc37d9e20f37888f7af7b194c0b23a68373f195"
     )
-    policy = read_json(policy_path.read_bytes())
     assert policy["policy_id"] == "support-policy.v1"
     assert policy["threshold_cents"] == 50000
     assert policy["threshold_inclusive"] is True
     assert policy["return_window_days"] == 30
     assert policy["operations"] == ["credit", "return"]
-

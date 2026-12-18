@@ -116,10 +116,15 @@ export function verify(manifestPath: string, releaseOrOptions?: string | VerifyO
   const methodId = manifest.evaluation.method as string;
   if (manifest.evaluation.aggregates.method !== methodId || manifest.provenance.scorer !== methodId) throw new Error("Method mismatch");
   if (canonical(manifest.payload.ticket_score) !== canonical(manifest.evaluation.raw)) throw new Error("Score mismatch");
-  const registry: Record<string, RecordedMethodPlugin> = { ...BUILTIN_METHODS, ...(options.methods ?? {}) };
+  const customMethods = options.methods ?? {};
+  for (const key of Object.keys(customMethods)) {
+    if (Object.hasOwn(BUILTIN_METHODS, key)) throw new Error(`Cannot override built-in method: ${key}`);
+  }
+  const registry: Record<string, RecordedMethodPlugin> = { ...BUILTIN_METHODS, ...customMethods };
   const plugin = Object.hasOwn(registry, methodId) ? registry[methodId] : undefined;
   if (!plugin) throw new Error(`Unverified method: ${methodId}`);
-  const computed = plugin(structuredClone(manifest), contents);
+  const pluginContents = new Map([...contents].map(([k, v]) => [k, Buffer.from(v)]));
+  const computed = plugin(structuredClone(manifest), pluginContents);
   if (!computed || typeof computed !== "object" || canonical(computed) !== canonical(manifest.evaluation.aggregates)) throw new Error("Aggregate mismatch");
   if ("projection" in manifest.payload.trace) {
     const trace = parseJson(contents.get(manifest.payload.trace.projection.data.file)!);

@@ -102,12 +102,13 @@ def verify_ticket_score_v1(manifest: dict[str, Any], contents: dict[str, bytes])
 
 def resolve_recorded_method(method_id: str) -> RecordedMethodPlugin:
     """Resolve a recorded evaluation method strictly through importlib.metadata entry points."""
-    matches = [
-        ep for ep in entry_points(group=RECORDED_METHODS_GROUP) if ep.name == method_id
-    ]
+    matches = [ep for ep in entry_points(group=RECORDED_METHODS_GROUP) if ep.name == method_id]
     if len(matches) != 1:
         raise InvalidArtifact("unregistered or duplicate recorded method")
-    loaded = matches[0].load()
+    try:
+        loaded = matches[0].load()
+    except Exception as error:
+        raise InvalidArtifact("invalid recorded method plugin") from error
     if not callable(loaded):
         raise InvalidArtifact("invalid recorded method plugin")
     plugin: RecordedMethodPlugin = loaded
@@ -218,7 +219,9 @@ def verify(manifest_path: Path, release_path: Path | None = None) -> VerifiedRun
         raise
     except Exception as error:
         raise InvalidArtifact("recorded method validation failed") from error
-    if not isinstance(computed, dict) or computed != manifest["evaluation"]["aggregates"]:
+    if not isinstance(computed, dict) or canonical(computed) != canonical(
+        manifest["evaluation"]["aggregates"]
+    ):
         raise InvalidArtifact("aggregate mismatch")
 
     payload = manifest["payload"]
