@@ -43,19 +43,22 @@ def upgrade_source(repository, tmp_path):
     ]:
         assert run(source, env, "git", "config", key, value).returncode == 0
     assert run(source, env, "git", "add", ".").returncode == 0
-    assert (
-        run(
-            source,
-            env,
-            "git",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "commit",
-            "-m",
-            "Update temporary installer contract",
-        ).returncode
-        == 0
-    )
+    changes = run(source, env, "git", "diff", "--cached", "--quiet").returncode
+    assert changes in {0, 1}
+    if changes:
+        assert (
+            run(
+                source,
+                env,
+                "git",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-m",
+                "Update temporary installer contract",
+            ).returncode
+            == 0
+        )
     previous_paths = [
         ".githooks/pre-commit",
         ".githooks/commit-msg",
