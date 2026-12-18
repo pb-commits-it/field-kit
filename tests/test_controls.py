@@ -1,0 +1,245 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def command(
+    script: str, *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / script), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+@pytest.mark.parametrize(
+    "violation",
+    [
+        "unpinned",
+        "prohibited-trigger",
+        "permissions",
+        "self-hosted",
+        "credentials",
+        "nested-unpinned",
+        "yaml-ambiguity",
+    ],
+)
+def test_workflow_policy_fails_nonzero(tmp_path: Path, violation: str) -> None:
+    folder = tmp_path / ".github/workflows"
+    folder.mkdir(parents=True)
+    workflow = json.loads((ROOT / "templates/ci/python.yml").read_text())
+    if violation == "unpinned":
+        workflow["jobs"]["policy"]["steps"][0]["uses"] = "actions/checkout@v4"
+    elif violation == "prohibited-trigger":
+        workflow["on"] = {"pull_request_target": {}}
+    elif violation == "permissions":
+        workflow.pop("permissions")
+    elif violation == "self-hosted":
+        workflow["jobs"]["policy"]["runs-on"] = ["self-hosted", "linux"]
+    elif violation == "credentials":
+        workflow["jobs"]["policy"]["env"] = {"EXAMPLE": "${{ secrets.EXAMPLE }}"}
+    elif violation == "nested-unpinned":
+        workflow["jobs"]["policy"]["steps"] = [{"uses": "./.github/actions/example"}]
+        action = tmp_path / ".github/actions/example/action.yml"
+        action.parent.mkdir(parents=True)
+        action.write_text(
+            json.dumps({"runs": {"using": "composite", "steps": [{"uses": "actions/checkout@v4"}]}})
+        )
+    (folder / "ci.yml").write_text(
+        "permissions: read-all\n" if violation == "yaml-ambiguity" else json.dumps(workflow)
+    )
+    result = command("check_workflows.py", str(tmp_path))
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+
+
+def test_workflow_policy_accepts_all_profiles(tmp_path: Path) -> None:
+    folder = tmp_path / ".github/workflows"
+    folder.mkdir(parents=True)
+    for profile in ["python", "web-static", "fullstack"]:
+        (folder / "ci.yml").write_text((ROOT / f"templates/ci/{profile}.yml").read_text())
+        assert command("check_workflows.py", str(tmp_path)).returncode == 0
+
+
+@pytest.fixture
+def mock_api(tmp_path: Path) -> tuple[dict[str, str], Path]:
+    executable = tmp_path / "gh"
+    executable.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args=sys.argv[1:]
+folder=Path(os.environ['MOCK_API_DIRECTORY'])
+with (folder/'calls.jsonl').open('a') as stream: stream.write(json.dumps(args)+'\\n')
+scenario=os.environ.get('MOCK_SCENARIO','pass')
+if args[:2]==['auth','switch']: sys.exit(0)
+if args==['api','user']:
+ print(json.dumps({'login':'wrong' if scenario=='wrong-account' else 'pb-commits-it'})); sys.exit(0)
+if '/pulls/' in args[-1]:
+ print(json.dumps({'state':'open','head':{'sha':'b'*40 if scenario=='stale' else 'a'*40},'base':{'repo':{'full_name':'pb-commits-it/example'}}})); sys.exit(0)
+if '--method' in args:
+ body=json.load(sys.stdin)
+ if '/statuses/' in ' '.join(args): print(json.dumps(body)); sys.exit(0)
+ counter=folder/'counter'
+ number=int(counter.read_text())+1 if counter.exists() else 1
+ counter.write_text(str(number))
+ (folder/f'rule-{number}.json').write_text(json.dumps(body))
+ print(json.dumps({'id':number})); sys.exit(0)
+endpoint=args[-1]
+if '?per_page=' in endpoint: print('[]'); sys.exit(0)
+number=endpoint.rsplit('/',1)[-1]
+body=json.loads((folder/f'rule-{number}.json').read_text())
+if scenario=='readback-mismatch': body['enforcement']='disabled'
+print(json.dumps(body))
+""")
+    executable.chmod(0o755)
+    review = tmp_path / "review.json"
+    review.write_text(
+        json.dumps(
+            {
+                "schema": "field.review.v1",
+                "reviewed_sha": "a" * 40,
+                "builder_family": "openai",
+                "reviewer_family": "gemini",
+                "reviewer_model": "gemini-4-carbon-high",
+                "verdict": "PASS",
+            }
+        )
+    )
+    return {
+        "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+        "MOCK_API_DIRECTORY": str(tmp_path),
+    }, review
+
+
+def test_review_status_mock_posts_exact_head(mock_api: tuple[dict[str, str], Path]) -> None:
+    env, review = mock_api
+    result = command(
+        "github_controls.py", "review", "pb-commits-it/example", "7", str(review), env=env
+    )
+    assert result.returncode == 0
+    calls = (review.parent / "calls.jsonl").read_text()
+    assert '"--user", "pb-commits-it"' in calls
+    assert "/statuses/" + "a" * 40 in calls
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["stale", "wrong-account", "same-family", "changes-requested", "wrong-repository", "malformed"],
+)
+def test_review_status_failure_exits_nonzero(
+    mock_api: tuple[dict[str, str], Path], failure: str
+) -> None:
+    env, review = mock_api
+    data = json.loads(review.read_text())
+    if failure == "same-family":
+        data["reviewer_family"] = "openai"
+    elif failure == "changes-requested":
+        data["verdict"] = "CHANGES_REQUESTED"
+    elif failure == "malformed":
+        data = {"verdict": "PASS"}
+    review.write_text(json.dumps(data))
+    repo = "other/example" if failure == "wrong-repository" else "pb-commits-it/example"
+    result = command(
+        "github_controls.py", "review", repo, "7", str(review), env=env | {"MOCK_SCENARIO": failure}
+    )
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+
+
+def test_rulesets_mock_applies_and_reads_back(mock_api: tuple[dict[str, str], Path]) -> None:
+    env, review = mock_api
+    assert (
+        command("github_controls.py", "rulesets", "pb-commits-it/example", env=env).returncode == 0
+    )
+    for number in [1, 2]:
+        rule = json.loads((review.parent / f"rule-{number}.json").read_text())
+        assert rule["bypass_actors"] == [] and rule["enforcement"] == "active"
+    assert (
+        command(
+            "github_controls.py",
+            "rulesets",
+            "pb-commits-it/example",
+            env=env | {"MOCK_SCENARIO": "readback-mismatch"},
+        ).returncode
+        != 0
+    )
+
+
+def test_main_requires_pr_strict_checks_and_release_tags_are_locked() -> None:
+    main = json.loads((ROOT / "templates/rulesets/main.json").read_text())
+    types = {rule["type"]: rule for rule in main["rules"]}
+    assert "pull_request" in types and "non_fast_forward" in types and "deletion" in types
+    checks = types["required_status_checks"]["parameters"]
+    assert checks["strict_required_status_checks_policy"]
+    assert not checks["do_not_enforce_on_create"]
+    assert "review/cross-family" in {c["context"] for c in checks["required_status_checks"]}
+    tags = json.loads((ROOT / "templates/rulesets/release-tags.json").read_text())
+    assert {"creation", "update", "deletion"} <= {r["type"] for r in tags["rules"]}
+
+
+def test_runtime_mismatch_is_nonzero(tmp_path: Path) -> None:
+    pin = json.loads((ROOT / "toolchain/runtime.json").read_text())
+    pin["sqlite"] = "0.0.0"
+    path = tmp_path / "wrong-runtime.json"
+    path.write_text(json.dumps(pin))
+    result = command("check_runtime.py", "--pin", str(path))
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+
+
+def test_other_check_entrypoints_fail_nonzero(tmp_path: Path) -> None:
+    malformed = tmp_path / "event.json"
+    malformed.write_text('{"after":"not-a-sha"}')
+    assert command("ci_history.py", env={"GITHUB_EVENT_PATH": str(malformed)}).returncode != 0
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "fieldkit.cli",
+            "name-check",
+            "--denylist",
+            str(tmp_path / "absent"),
+        ],
+        input="example",
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert (
+        subprocess.run(
+            [str(ROOT / "scripts/setup.sh"), "invalid-profile"], capture_output=True
+        ).returncode
+        != 0
+    )
+    assert (
+        subprocess.run(
+            [str(ROOT / "scripts/post-review-status.sh"), "pb-commits-it/example", "1", "absent"],
+            env={"PATH": os.environ["PATH"], "GITHUB_ACTIONS": "true"},
+            capture_output=True,
+        ).returncode
+        != 0
+    )
+    assert command("github_controls.py", "rulesets", "other/example").returncode != 0
+
+
+@pytest.mark.parametrize("profile", ["python", "web-static", "fullstack"])
+def test_scaffold_selects_only_relevant_locks(tmp_path: Path, profile: str) -> None:
+    (tmp_path / ".git").mkdir()
+    names = (["pyproject.toml", "uv.lock"] if profile != "web-static" else []) + (
+        ["package.json", "package-lock.json"] if profile != "python" else []
+    )
+    for name in names:
+        (tmp_path / name).write_text("{}\n")
+    result = command("scaffold_ci.py", profile, str(tmp_path))
+    assert result.returncode == 0
+    assert (tmp_path / "uv.lock").exists() == (profile != "web-static")
+    assert (tmp_path / "package-lock.json").exists() == (profile != "python")
+    (tmp_path / ".github/workflows/ci.yml").write_text("existing content")
+    assert command("scaffold_ci.py", profile, str(tmp_path)).returncode != 0

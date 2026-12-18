@@ -109,9 +109,10 @@ def history(revisions: list[str], private: bool, denylist: Path) -> bool:
                 if private and not check_bytes(body, denylist):
                     return False
                 seen.add(oid)
+    scanner = Path.cwd() / ".toolchain/bin/gitleaks"
     result = subprocess.run(
         [
-            "gitleaks",
+            str(scanner) if scanner.is_file() else "gitleaks",
             "git",
             "--no-banner",
             "--redact",
