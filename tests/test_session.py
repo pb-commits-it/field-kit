@@ -1,10 +1,19 @@
 """session/v1: minting, validation, budgets and the cookie contract. Every refusal allocates nothing."""
 
 import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
-from fieldkit.session import COOKIE, Budget, Refused, SessionAuthority, network_identity, token_hash
+from fieldkit.session import (
+    COOKIE,
+    Budget,
+    Refused,
+    RegistryBusy,
+    SessionAuthority,
+    network_identity,
+    token_hash,
+)
 
 ORIGIN = "https://field.example"
 T = 1_800_000_000_000
@@ -179,3 +188,102 @@ def test_registry_paths_with_uri_characters(tmp_path: Path) -> None:
     a.open()
     assert (tmp_path / "a?b#c%d" / "registry.db").exists()
     a.close()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"ipv4_prefix": -1},
+        {"ipv4_prefix": 33},
+        {"ipv6_prefix": -1},
+        {"ipv6_prefix": 129},
+        {"busy_timeout_ms": -1},
+    ],
+)
+def test_prefix_lengths_and_busy_timeout_are_checked_when_built(
+    tmp_path: Path, bad: dict[str, int]
+) -> None:
+    budget = Budget(per_address=1, per_prefix=1, aggregate=1, window_s=60)
+    with pytest.raises(ValueError):
+        SessionAuthority(tmp_path / "r.db", origin=ORIGIN, lifetime_s=60, budget=budget, **bad)
+    edges = {"ipv4_prefix": 0, "ipv6_prefix": 128, "busy_timeout_ms": 0}
+    SessionAuthority(tmp_path / "r.db", origin=ORIGIN, lifetime_s=60, budget=budget, **edges)
+
+
+def test_an_authority_that_is_not_open_keys_nothing(auth: SessionAuthority, tmp_path: Path) -> None:
+    fresh = SessionAuthority(
+        tmp_path / "other.db", origin=ORIGIN, lifetime_s=60, budget=auth.budget
+    )
+    with pytest.raises(RuntimeError, match="not open"):
+        fresh.network_keys("198.51.100.4")  # no key loaded: never an unkeyed hash
+    auth.network_keys("198.51.100.4")
+    auth.close()
+    with pytest.raises(RuntimeError, match="not open"):
+        auth.network_keys("198.51.100.4")
+
+
+def test_a_failed_open_leaves_the_authority_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "registry.db"
+    with sqlite3.connect(path) as other:  # a registry from some other schema version
+        other.execute("CREATE TABLE meta (id INTEGER PRIMARY KEY, schema_version, network_key)")
+        other.execute("INSERT INTO meta VALUES (1, 999, randomblob(32))")
+    other.close()
+    connections: list[sqlite3.Connection] = []
+    connect = sqlite3.connect
+
+    def kept(*args: object, **kwargs: object) -> sqlite3.Connection:
+        connections.append(connect(*args, **kwargs))  # type: ignore[arg-type]
+        return connections[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", kept)
+    a = SessionAuthority(path, origin=ORIGIN, lifetime_s=60, budget=Budget(1, 1, 1, 60))
+    with pytest.raises(RuntimeError, match="unexpected schema version"):
+        a.open()
+    with pytest.raises(RuntimeError, match="not open"):
+        a.conn  # noqa: B018
+    with pytest.raises(RuntimeError, match="not open"):
+        a.network_keys("198.51.100.4")
+    with pytest.raises(sqlite3.ProgrammingError):  # its connection was closed, not left open
+        connections[0].execute("SELECT 1")
+
+
+def test_close_waits_for_a_call_in_progress(auth: SessionAuthority) -> None:
+    closed = threading.Event()
+    closer = threading.Thread(target=lambda: (auth.close(), closed.set()))
+    with auth._lock:  # what a call in progress on another thread holds
+        closer.start()
+        assert not closed.wait(0.2)
+        assert auth.conn.execute("SELECT 1").fetchone() == (1,)
+    closer.join(5)
+    assert closed.is_set()
+
+
+def test_a_locked_registry_is_busy_and_nothing_is_issued(tmp_path: Path) -> None:
+    a = SessionAuthority(
+        tmp_path / "registry.db",
+        origin=ORIGIN,
+        lifetime_s=60,
+        budget=Budget(1, 1, 1, 60),
+        busy_timeout_ms=50,
+    )
+    a.open()
+    writer = sqlite3.connect(a.path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")  # another connection holds the write lock
+    with pytest.raises(RegistryBusy):
+        a.mint(origin=ORIGIN, address="203.0.113.7", presented=None, now_ms=T)
+    with pytest.raises(RegistryBusy):
+        a.sweep(T)
+    writer.execute("ROLLBACK")
+    writer.close()
+    assert sessions(a) == 0
+    assert a.mint(origin=ORIGIN, address="203.0.113.7", presented=None, now_ms=T).created
+
+
+def test_an_error_other_than_a_lock_is_not_reported_as_busy(auth: SessionAuthority) -> None:
+    auth.conn.execute("PRAGMA query_only = ON")  # BEGIN IMMEDIATE now fails: SQLITE_READONLY
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        auth.mint(origin=ORIGIN, address="203.0.113.7", presented=None, now_ms=T)
+    auth.conn.execute("PRAGMA query_only = OFF")
+    assert sessions(auth) == 0
