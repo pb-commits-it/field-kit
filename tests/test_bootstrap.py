@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from fake_github import FakeGitHub
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -272,3 +275,255 @@ def test_connect_keeps_identical_license(bootstrap, connection):
     bootstrap.run("git", "commit", "-m", "Add selected license", cwd=branch)
     bootstrap.connect(branch, "pb-commits-it/example", "topic", denylist)
     assert (branch / "LICENSE").read_bytes() == (main / "LICENSE").read_bytes()
+
+
+def bootstrap_git(bootstrap, sha, failure, calls):
+    """Mocked git for a validated bootstrap root; ls-remote reports an empty remote."""
+
+    def run(*args, cwd):
+        calls.append(args)
+        if args[:3] == ("git", "branch", "--show-current"):
+            return "main"
+        if args[:2] == ("git", "rev-parse"):
+            return sha
+        if args[:2] == ("git", "rev-list"):
+            return sha + (" " + "b" * 40 if failure == "non-root" else "")
+        if args[:2] == ("git", "ls-tree"):
+            return "\n".join(f"100644 blob {sha}\t{name}" for name in bootstrap.DOCUMENTS)
+        if args[:2] == ("git", "show"):
+            return (
+                "wrong"
+                if failure == "identity"
+                else f"{bootstrap.ACCOUNT}\n{bootstrap.EMAIL}\n{bootstrap.ACCOUNT}\n{bootstrap.EMAIL}"
+            )
+        if args[:2] == ("git", "ls-remote"):
+            if len(args) == 4:
+                return ("c" * 40 if failure == "confirm" else sha) + "\trefs/heads/main"
+            return sha + "\trefs/heads/main" if failure == "nonempty-remote" else ""
+        return ""
+
+    return run
+
+
+def bootstrap_blob(bootstrap):
+    return lambda target, sha, name: {
+        "README.md": bootstrap.readme("example"),
+        ".gitignore": bootstrap.IGNORE,
+        "LICENSE": b"Test license\n",
+    }[name]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "none",
+        "approval",
+        "nonempty-remote",
+        "identity",
+        "non-root",
+        "evidence",
+        "create",
+        "rulesets",
+        "settings",
+        "confirm",
+    ],
+)
+def test_create_private_creates_then_pushes_once_and_never_changes_visibility(
+    bootstrap, tmp_path, monkeypatch, failure
+):
+    calls = []
+    sha = "a" * 40
+    evidence = tmp_path / "evidence"
+    if failure == "evidence":
+        evidence.mkdir()
+        (evidence / "old.json").write_text("{}")
+
+    def create(repo, description, evidence):
+        calls.append(("create-private", repo, description))
+        if failure == "create":
+            raise ValueError("mock name already exists")
+        return 4242
+
+    def rulesets(repo, directory, evidence, private=False):
+        calls.append(("rulesets", private))
+        if failure == "rulesets":
+            raise ValueError("mock readback rejected")
+        return {"branch": 11, "tag": 12}
+
+    def settings(repo, evidence, private=False):
+        calls.append(("settings", private))
+        if failure == "settings":
+            raise ValueError("mock settings rejected")
+        return {
+            "settings-repository.json": "applied",
+            "settings-security.json": "unavailable_while_private",
+        }
+
+    def reported(repo, ruleset_id, template, evidence, private):
+        calls.append(("rules", ruleset_id, private))
+        return False
+
+    monkeypatch.setattr(bootstrap, "run", bootstrap_git(bootstrap, sha, failure, calls))
+    monkeypatch.setattr(bootstrap, "blob", bootstrap_blob(bootstrap))
+    monkeypatch.setattr(bootstrap, "account", lambda: calls.append(("account",)))
+    monkeypatch.setattr(bootstrap, "create_private_repository", create)
+    monkeypatch.setattr(bootstrap, "apply_rulesets", rulesets)
+    monkeypatch.setattr(bootstrap, "apply_settings", settings)
+    monkeypatch.setattr(bootstrap, "main_rules_reported", reported)
+    monkeypatch.setattr(bootstrap, "set_public", lambda *a: calls.append(("set-public",)))
+    if failure == "none":
+        bootstrap.create_private(tmp_path, "pb-commits-it/example", True, evidence, "Plain text.")
+        steps = [call[0] if not call[0] == "git" else call[:2] for call in calls]
+        account = steps.index("account")
+        create_at = steps.index("create-private")
+        push = steps.index(("git", "push"))
+        assert account < create_at < push
+        assert calls[create_at] == ("create-private", "pb-commits-it/example", "Plain text.")
+        assert calls[push + 1] == ("rulesets", True)
+        assert calls[push + 2] == ("settings", True)
+        assert calls[push + 3] == ("rules", 11, True)
+        assert calls[push + 4][:2] == ("git", "ls-remote")
+        assert sum(call[:2] == ("git", "push") for call in calls) == 1
+        assert json.loads((evidence / "main.json").read_text()) == {
+            "repository": "pb-commits-it/example",
+            "repository_id": 4242,
+            "private": True,
+            "sha": sha,
+        }
+        controls = json.loads((evidence / "controls.json").read_text())
+        assert controls["private"] is True
+        assert controls["rulesets"] == {"branch": "configured", "tag": "configured"}
+        assert controls["settings"]["settings-security.json"] == "unavailable_while_private"
+        assert controls["main_rules_reported_by_github"] is False
+    else:
+        with pytest.raises(ValueError):
+            bootstrap.create_private(
+                tmp_path, "pb-commits-it/example", failure != "approval", evidence
+            )
+        if failure in {"approval", "identity", "non-root", "evidence"}:
+            assert not any(call[0] in {"account", "create-private"} for call in calls)
+        if failure not in {"rulesets", "settings", "confirm"}:
+            assert not any(call[:2] == ("git", "push") for call in calls)
+        assert not (evidence / "main.json").exists()
+    assert ("set-public",) not in calls
+
+
+@pytest.mark.parametrize(
+    "failure", ["none", "approval", "evidence", "set-public", "rulesets", "settings", "rules"]
+)
+def test_make_public_switches_then_reapplies_every_control_strictly(
+    bootstrap, tmp_path, monkeypatch, failure
+):
+    calls = []
+    evidence = tmp_path / "evidence"
+    if failure == "evidence":
+        evidence.mkdir()
+        (evidence / "old.json").write_text("{}")
+
+    def switch(repo, repository_id, evidence):
+        calls.append(("set-public", repo, repository_id))
+        if failure == "set-public":
+            raise ValueError("mock visibility readback rejected")
+
+    def rulesets(repo, directory, evidence, private=False):
+        calls.append(("rulesets", private))
+        if failure == "rulesets":
+            raise ValueError("mock readback rejected")
+        return {"branch": 21, "tag": 22}
+
+    def settings(repo, evidence, private=False):
+        calls.append(("settings", private))
+        if failure == "settings":
+            raise ValueError("mock settings rejected")
+        return {"settings-repository.json": "applied"}
+
+    def reported(repo, ruleset_id, template, evidence, private):
+        calls.append(("rules", ruleset_id, private))
+        if failure == "rules":
+            raise ValueError("mock rules not reported")
+        return True
+
+    monkeypatch.setattr(bootstrap, "account", lambda: calls.append(("account",)))
+    monkeypatch.setattr(bootstrap, "set_public", switch)
+    monkeypatch.setattr(bootstrap, "apply_rulesets", rulesets)
+    monkeypatch.setattr(bootstrap, "apply_settings", settings)
+    monkeypatch.setattr(bootstrap, "main_rules_reported", reported)
+    if failure == "none":
+        bootstrap.make_public("pb-commits-it/example", True, 4242, evidence)
+        assert calls == [
+            ("account",),
+            ("set-public", "pb-commits-it/example", 4242),
+            ("rulesets", False),
+            ("settings", False),
+            ("rules", 21, False),
+        ]
+        public = json.loads((evidence / "public.json").read_text())
+        assert public["private"] is False and public["repository_id"] == 4242
+    else:
+        with pytest.raises(ValueError):
+            bootstrap.make_public("pb-commits-it/example", failure != "approval", 4242, evidence)
+        if failure in {"approval", "evidence"}:
+            assert calls == []
+        assert not (evidence / "public.json").exists()
+
+
+def test_make_public_without_approval_exits_nonzero_before_any_call(tmp_path):
+    result = subprocess.run(
+        [
+            str(ROOT / "scripts/bootstrap-repo.sh"),
+            "make-public",
+            "pb-commits-it/example",
+            "--repository-id",
+            "4242",
+            "--evidence-directory",
+            str(tmp_path / "evidence"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0 and result.stdout.startswith("FAIL")
+    assert not (tmp_path / "evidence").exists()
+
+
+def test_private_lifecycle_records_withheld_controls_then_requires_all_once_public(
+    bootstrap, tmp_path, monkeypatch
+):
+    controls = sys.modules["github_controls"]
+    api = FakeGitHub(controls, exists=False)
+    monkeypatch.setattr(controls, "gh", api)
+    sha = "a" * 40
+    calls = []
+    monkeypatch.setattr(bootstrap, "run", bootstrap_git(bootstrap, sha, "none", calls))
+    monkeypatch.setattr(bootstrap, "blob", bootstrap_blob(bootstrap))
+    private_evidence = tmp_path / "private-evidence"
+    bootstrap.create_private(tmp_path, api.repo, True, private_evidence)
+    assert api.repository["private"] is True
+    assert api.visibility_changes == []
+    recorded = json.loads((private_evidence / "controls.json").read_text())
+    assert recorded["rulesets"] == {"branch": "configured", "tag": "configured"}
+    assert recorded["settings"] == {
+        "settings-repository.json": "applied",
+        "settings-security.json": "unavailable_while_private",
+        "settings-workflow.json": "applied",
+        "settings-fork-approval.json": "unavailable_while_private",
+    }
+    assert recorded["main_rules_reported_by_github"] is False
+    # A second creation is refused by the API, and a wrong identifier is refused before
+    # any visibility change.
+    with pytest.raises(ValueError):
+        bootstrap.create_private(tmp_path, api.repo, True, tmp_path / "again")
+    with pytest.raises(ValueError):
+        bootstrap.make_public(api.repo, True, 9999, tmp_path / "wrong-id")
+    assert api.repository["private"] is True
+    public_evidence = tmp_path / "public-evidence"
+    bootstrap.make_public(api.repo, True, 4242, public_evidence)
+    assert api.visibility_changes == ["public"]
+    assert api.repository["private"] is False
+    published = json.loads((public_evidence / "public.json").read_text())
+    assert set(published["settings"].values()) == {"applied"}
+    assert published["main_rules_reported_by_github"] is True
+    repository = json.loads((public_evidence / "settings-repository.json").read_text())
+    assert repository["security_and_analysis"]["secret_scanning"]["status"] == "enabled"
+    # Once public, make-public refuses to run again.
+    with pytest.raises(ValueError):
+        bootstrap.make_public(api.repo, True, 4242, tmp_path / "repeat")

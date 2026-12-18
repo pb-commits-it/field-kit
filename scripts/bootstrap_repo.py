@@ -8,7 +8,16 @@ import re
 import subprocess
 from pathlib import Path
 
-from github_controls import ACCOUNT, account, apply_rulesets, apply_settings, repository
+from github_controls import (
+    ACCOUNT,
+    account,
+    apply_rulesets,
+    apply_settings,
+    create_private_repository,
+    main_rules_reported,
+    repository,
+    set_public,
+)
 
 KIT = Path(__file__).resolve().parents[1]
 EMAIL = "288492227+pb-commits-it@users.noreply.github.com"
@@ -74,10 +83,8 @@ def bootstrap_root(target: Path, sha: str, name: str) -> None:
         raise ValueError("bootstrap license is empty")
 
 
-def publish(target: Path, repo: str, approved: bool, evidence: Path) -> None:
-    if not approved:
-        raise ValueError("explicit first-publication approval required")
-    repo = repository(repo)
+def checked_root(target: Path, repo: str, evidence: Path) -> str:
+    """Validate the local bootstrap root and an empty evidence directory; return the root SHA."""
     if run("git", "branch", "--show-current", cwd=target) != "main":
         raise ValueError("bootstrap requires main")
     sha = run("git", "rev-parse", "HEAD", cwd=target)
@@ -86,20 +93,102 @@ def publish(target: Path, repo: str, approved: bool, evidence: Path) -> None:
         raise ValueError("tracked bootstrap files changed")
     if evidence.exists() and any(evidence.iterdir()):
         raise ValueError("publication evidence directory must be empty")
-    evidence.mkdir(parents=True, exist_ok=True)
-    run(str(KIT / "scripts/install-guardrails.sh"), str(target), cwd=target)
-    account()
+    return sha
+
+
+def push_main(target: Path, repo: str) -> str:
+    """Push the root to an empty remote main exactly once; return the remote URL."""
     remote = remote_url(repo)
     if run("git", "ls-remote", remote, cwd=target):
         raise ValueError("remote must have no refs")
     run("git", "push", remote, "refs/heads/main:refs/heads/main", cwd=target)
-    # No retry: the only push precedes immediate application AND verified readback.
-    apply_rulesets(repo, KIT / "templates/rulesets", evidence)
-    apply_settings(repo, evidence)
+    return remote
+
+
+def confirm_main(target: Path, remote: str, sha: str) -> None:
     observed = run("git", "ls-remote", remote, "refs/heads/main", cwd=target).split()
     if observed != [sha, "refs/heads/main"]:
         raise ValueError("initial main was not confirmed")
+
+
+def publish(target: Path, repo: str, approved: bool, evidence: Path) -> None:
+    if not approved:
+        raise ValueError("explicit first-publication approval required")
+    repo = repository(repo)
+    sha = checked_root(target, repo, evidence)
+    evidence.mkdir(parents=True, exist_ok=True)
+    run(str(KIT / "scripts/install-guardrails.sh"), str(target), cwd=target)
+    account()
+    remote = push_main(target, repo)
+    # No retry: the only push precedes immediate application AND verified readback.
+    apply_rulesets(repo, KIT / "templates/rulesets", evidence)
+    apply_settings(repo, evidence)
+    confirm_main(target, remote, sha)
     (evidence / "main.json").write_text(json.dumps({"repository": repo, "sha": sha}) + "\n")
+
+
+def create_private(
+    target: Path, repo: str, approved: bool, evidence: Path, description: str | None = None
+) -> None:
+    """Create the repository private, push the root once, apply and read back every control.
+
+    Nothing here changes visibility. Controls GitHub withholds while private are recorded
+    in controls.json; `make-public` later re-applies everything and tolerates nothing.
+    """
+    if not approved:
+        raise ValueError("explicit private creation approval required")
+    repo = repository(repo)
+    sha = checked_root(target, repo, evidence)
+    evidence.mkdir(parents=True, exist_ok=True)
+    run(str(KIT / "scripts/install-guardrails.sh"), str(target), cwd=target)
+    account()
+    repository_id = create_private_repository(repo, description, evidence)
+    remote = push_main(target, repo)
+    # No retry: the only push precedes immediate application AND verified readback.
+    rulesets = apply_rulesets(repo, KIT / "templates/rulesets", evidence, private=True)
+    settings = apply_settings(repo, evidence, private=True)
+    template = json.loads((KIT / "templates/rulesets/main.json").read_text())
+    reported = main_rules_reported(repo, rulesets.get("branch"), template, evidence, private=True)
+    confirm_main(target, remote, sha)
+    controls = {
+        "repository": repo,
+        "repository_id": repository_id,
+        "private": True,
+        "rulesets": {
+            name: "configured" if ruleset_id is not None else "unavailable_while_private"
+            for name, ruleset_id in rulesets.items()
+        },
+        "settings": settings,
+        "main_rules_reported_by_github": reported,
+    }
+    (evidence / "controls.json").write_text(json.dumps(controls, indent=2) + "\n")
+    main = {"repository": repo, "repository_id": repository_id, "private": True, "sha": sha}
+    (evidence / "main.json").write_text(json.dumps(main) + "\n")
+
+
+def make_public(repo: str, approved: bool, repository_id: int, evidence: Path) -> None:
+    """Switch the named private repository public, then re-apply and read back every control."""
+    if not approved:
+        raise ValueError("explicit publication approval required")
+    repo = repository(repo)
+    if evidence.exists() and any(evidence.iterdir()):
+        raise ValueError("publication evidence directory must be empty")
+    evidence.mkdir(parents=True, exist_ok=True)
+    account()
+    set_public(repo, repository_id, evidence)
+    rulesets = apply_rulesets(repo, KIT / "templates/rulesets", evidence)
+    settings = apply_settings(repo, evidence)
+    template = json.loads((KIT / "templates/rulesets/main.json").read_text())
+    main_rules_reported(repo, rulesets.get("branch"), template, evidence, private=False)
+    controls = {
+        "repository": repo,
+        "repository_id": repository_id,
+        "private": False,
+        "rulesets": {name: "configured" for name in rulesets},
+        "settings": settings,
+        "main_rules_reported_by_github": True,
+    }
+    (evidence / "public.json").write_text(json.dumps(controls, indent=2) + "\n")
 
 
 def guard_history(target: Path, sha: str, branch: str, denylist: Path | None) -> None:
@@ -209,6 +298,17 @@ def main() -> int:
     public.add_argument("repo")
     public.add_argument("--first-publication-approved", action="store_true")
     public.add_argument("--evidence-directory", type=Path, required=True)
+    private = commands.add_parser("create-private")
+    private.add_argument("target", type=Path)
+    private.add_argument("repo")
+    private.add_argument("--private-creation-approved", action="store_true")
+    private.add_argument("--evidence-directory", type=Path, required=True)
+    private.add_argument("--description")
+    visibility = commands.add_parser("make-public")
+    visibility.add_argument("repo")
+    visibility.add_argument("--publication-approved", action="store_true")
+    visibility.add_argument("--repository-id", type=int, required=True)
+    visibility.add_argument("--evidence-directory", type=Path, required=True)
     connection = commands.add_parser("connect")
     connection.add_argument("repo")
     connection.add_argument("branch")
@@ -222,6 +322,21 @@ def main() -> int:
                 args.target.resolve(),
                 args.repo,
                 args.first_publication_approved,
+                args.evidence_directory.resolve(),
+            )
+        elif args.command == "create-private":
+            create_private(
+                args.target.resolve(),
+                args.repo,
+                args.private_creation_approved,
+                args.evidence_directory.resolve(),
+                args.description,
+            )
+        elif args.command == "make-public":
+            make_public(
+                args.repo,
+                args.publication_approved,
+                args.repository_id,
                 args.evidence_directory.resolve(),
             )
         else:

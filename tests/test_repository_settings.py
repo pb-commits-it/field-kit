@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from fake_github import FakeGitHub
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -127,3 +129,204 @@ def test_settings_apply_exact_documented_fields_read_back_and_stop(
             index = next(i for i, c in enumerate(calls) if "--method" in c and c[3] == target)
             assert calls[index + 1] == ("api", target)
             assert wanted in [json.loads(p.read_text()) for p in tmp_path.glob("*.json")]
+
+
+def test_api_refusal_keeps_only_the_http_status(controls, monkeypatch, tmp_path):
+    executable = tmp_path / "gh"
+    executable.write_text(
+        "#!/bin/sh\n"
+        'echo \'{"message":"response text that must stay local"}\'\n'
+        "echo 'gh: Validation Failed (HTTP 422)' >&2\n"
+        "exit 1\n"
+    )
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    with pytest.raises(controls.ApiError) as refused:
+        controls.gh("api", "repos/pb-commits-it/example")
+    assert refused.value.status == 422
+    assert str(refused.value) == "API operation failed"
+    executable.write_text("#!/bin/sh\necho 'connection failed' >&2\nexit 1\n")
+    with pytest.raises(controls.ApiError) as failed:
+        controls.gh("api", "repos/pb-commits-it/example")
+    assert failed.value.status is None
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "withheld",
+        "all-available",
+        "security-ignored",
+        "public-repository",
+        "core-drift",
+        "token-drift",
+        "workflow-refused",
+        "security-server-error",
+        "public-mode-refusal",
+    ],
+)
+def test_private_settings_record_withheld_controls_and_stop_on_anything_else(
+    controls, monkeypatch, tmp_path, scenario
+):
+    api = FakeGitHub(controls, private=scenario != "public-repository")
+    repo, endpoint = api.repo, api.endpoint
+    original = api.__call__
+
+    def gh(*args, body=None):
+        if "--method" in args and scenario == "all-available":
+            # A plan that supports every control while private.
+            if args[3] == endpoint and "security_and_analysis" in body:
+                api.stored.setdefault(endpoint, {}).update(deepcopy(body))
+                return None
+            if args[3].endswith("fork-pr-contributor-approval"):
+                api.stored[args[3]] = deepcopy(body)
+                return None
+        if "--method" in args and scenario == "security-ignored":
+            if args[3] == endpoint and "security_and_analysis" in body:
+                return None
+        if "--method" in args and scenario == "workflow-refused" and args[3].endswith("/workflow"):
+            raise controls.ApiError(403)
+        if "--method" in args and scenario == "security-server-error":
+            if args[3] == endpoint and "security_and_analysis" in body:
+                raise controls.ApiError(500)
+        result = original(*args, body=body)
+        if "--method" not in args and len(args) == 2:
+            if scenario == "core-drift" and args[1] == endpoint:
+                result["allow_squash_merge"] = True
+            if scenario == "token-drift" and args[1].endswith("/workflow"):
+                result["default_workflow_permissions"] = "write"
+        return result
+
+    monkeypatch.setattr(controls, "gh", gh)
+    if scenario == "public-mode-refusal":
+        api.repository["private"] = False
+        api.refuse[endpoint] = 422
+        with pytest.raises(ValueError):
+            controls.apply_settings(repo, tmp_path)
+        return
+    if scenario in {
+        "public-repository",
+        "core-drift",
+        "token-drift",
+        "workflow-refused",
+        "security-server-error",
+    }:
+        with pytest.raises(ValueError):
+            controls.apply_settings(repo, tmp_path, private=True)
+        if scenario == "public-repository":
+            assert api.writes == []
+        return
+    results = controls.apply_settings(repo, tmp_path, private=True)
+    saved = {p.name: json.loads(p.read_text()) for p in tmp_path.glob("settings-*.json")}
+    assert set(saved) == {
+        "settings-repository.json",
+        "settings-security.json",
+        "settings-workflow.json",
+        "settings-fork-approval.json",
+    }
+    assert results["settings-repository.json"] == "applied"
+    assert results["settings-workflow.json"] == "applied"
+    assert saved["settings-repository.json"]["allow_squash_merge"] is False
+    assert saved["settings-workflow.json"]["default_workflow_permissions"] == "read"
+    if scenario == "all-available":
+        assert set(results.values()) == {"applied"}
+    else:
+        assert results["settings-security.json"] == "unavailable_while_private"
+    if scenario == "withheld":
+        assert results["settings-fork-approval.json"] == "unavailable_while_private"
+        assert saved["settings-security.json"] == {
+            "unavailable_while_private": True,
+            "http_status": 422,
+        }
+    # Visibility is never changed by applying settings.
+    assert api.visibility_changes == []
+    assert api.repository["private"] is True
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["configured", "refused", "listing-refused", "drift", "public-repository", "server-error"],
+)
+def test_private_rulesets_record_refusals_but_never_accept_drift(
+    controls, monkeypatch, tmp_path, scenario
+):
+    api = FakeGitHub(controls, private=scenario != "public-repository")
+    original = api.__call__
+
+    def gh(*args, body=None):
+        if scenario == "listing-refused" and args[-1].endswith("/rulesets?per_page=100"):
+            raise controls.ApiError(403)
+        if "--method" in args and scenario == "refused":
+            raise controls.ApiError(403)
+        if "--method" in args and scenario == "server-error":
+            raise controls.ApiError(502)
+        result = original(*args, body=body)
+        if scenario == "drift" and "/rulesets/" in args[-1] and "--method" not in args:
+            result["bypass_actors"] = [{"actor_id": 1, "actor_type": "Integration"}]
+        return result
+
+    monkeypatch.setattr(controls, "gh", gh)
+    directory = ROOT / "templates/rulesets"
+    if scenario in {"drift", "public-repository", "server-error"}:
+        with pytest.raises(ValueError):
+            controls.apply_rulesets(api.repo, directory, tmp_path, private=True)
+        return
+    applied = controls.apply_rulesets(api.repo, directory, tmp_path, private=True)
+    saved = {p.name: json.loads(p.read_text()) for p in tmp_path.glob("ruleset-*.json")}
+    assert set(saved) == {"ruleset-branch.json", "ruleset-tag.json"}
+    if scenario == "configured":
+        assert applied == {"branch": 1, "tag": 2}
+        assert saved["ruleset-branch.json"]["enforcement"] == "active"
+    else:
+        assert applied == {"branch": None, "tag": None}
+        assert all(value["http_status"] == 403 for value in saved.values())
+    # The same refusal in public mode is a failure.
+    if scenario == "refused":
+        api.repository["private"] = False
+        with pytest.raises(ValueError):
+            controls.apply_rulesets(api.repo, directory, None)
+
+
+@pytest.mark.parametrize(
+    "private,response,expected",
+    [
+        (True, "complete", True),
+        (True, "empty", False),
+        (True, "refused", False),
+        (True, "no-ruleset", False),
+        (False, "complete", True),
+        (False, "empty", None),
+        (False, "other-ruleset", None),
+        (False, "refused", None),
+        (False, "no-ruleset", None),
+    ],
+)
+def test_main_rules_are_recorded_while_private_and_required_once_public(
+    controls, monkeypatch, tmp_path, private, response, expected
+):
+    template = json.loads((ROOT / "templates/rulesets/main.json").read_text())
+
+    def gh(*args, body=None):
+        assert args == ("api", "repos/pb-commits-it/example/rules/branches/main?per_page=100")
+        if response == "refused":
+            raise controls.ApiError(403)
+        if response == "empty":
+            return []
+        number = 8 if response == "other-ruleset" else 7
+        return [{"type": rule["type"], "ruleset_id": number} for rule in template["rules"]]
+
+    monkeypatch.setattr(controls, "gh", gh)
+    ruleset_id = None if response == "no-ruleset" else 7
+    if expected is None:
+        with pytest.raises(ValueError):
+            controls.main_rules_reported(
+                "pb-commits-it/example", ruleset_id, template, tmp_path, private
+            )
+    else:
+        assert (
+            controls.main_rules_reported(
+                "pb-commits-it/example", ruleset_id, template, tmp_path, private
+            )
+            is expected
+        )
+        assert (tmp_path / "rules-main.json").is_file()

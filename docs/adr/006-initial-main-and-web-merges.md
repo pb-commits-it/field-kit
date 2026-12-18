@@ -38,9 +38,34 @@ settings and SHA are saved in the initially empty evidence directory. A failure
 stops without retries. The owner resolves failures before any other branch push.
 Do not rerun publication against a populated remote.
 
+When the owner orders a repository kept private until after its first merge, run
+`scripts/bootstrap-repo.sh create-private DIRECTORY pb-commits-it/REPO
+--private-creation-approved --evidence-directory NEW_EVIDENCE_DIRECTORY` instead,
+optionally with `--description TEXT`. It makes the same root, identity, empty-remote
+and evidence checks as `publish`, creates the repository private through the API
+(GitHub refuses an existing name), binds later steps to the returned repository
+identifier, pushes main once, and applies and reads back the same rulesets and
+settings. It never changes visibility. GitHub can withhold some controls from a
+private repository: rulesets may be refused, or configured without being reported
+for main, and secret scanning, push protection and fork approval may be refused or
+left off. Private mode records each of these in `controls.json`, with the HTTP status
+where GitHub refused, rather than skipping it silently. Every other control, and any
+ruleset that is configured, must read back exactly. While GitHub may not enforce the
+rulesets, the merge preflight must itself require every required context and the
+exact-head `review/independent` status.
+
+`scripts/bootstrap-repo.sh make-public pb-commits-it/REPO --publication-approved
+--repository-id ID --evidence-directory NEW_EVIDENCE_DIRECTORY` is the separate,
+explicit publication step. It refuses unless the named repository is private with
+that identifier, switches it public, then re-applies and reads back both rulesets and
+every setting with nothing tolerated, and requires GitHub to report every main ruleset
+rule for main. Run the all-branch and tag identity readback immediately before it and
+again after it. A failure after the switch leaves the repository public and stops
+without retries; the owner decides the next step.
+
 The repository settings allow merge commits, disable squash and rebase, turn off
-wiki and projects, and enable secret scanning and push protection. The procedure
-requires a public repository before applying these security settings. Actions use
+wiki and projects, and enable secret scanning and push protection. Public mode
+requires a public repository and tolerates no missing control. Actions use
 read-only default token permissions, cannot approve pull requests, and require
 approval for every external contributor's fork pull-request workflows. Every
 setting has a documented REST field; no requested control is silently omitted:
