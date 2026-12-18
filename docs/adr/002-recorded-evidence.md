@@ -11,3 +11,7 @@ The generic trace projection has its own field.trace.v1 schema and 1.0.0 project
 Downstream trace compatibility is not yet validated. No downstream schema is available to validate against. The trace projection is versioned so that an adapter can be added when a contract is published.
 
 Build and validate an adapter against the actual published contract when it becomes available. No adapter or compatibility claim is part of this implementation.
+
+## Naming change (2026-12-18)
+
+The model payload profile is named `llm.chat.v1`, and its source request schema `chat.request.v1`, by the owner's decision of 2026-12-18 that the kit carries no reference to a separate private project. This is a rename only: the `field.recorded-run.v1` and `field.example-run.v1` envelopes, every field and every check are unchanged. The example fixtures were regenerated from the renamed inputs.
