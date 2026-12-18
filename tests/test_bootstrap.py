@@ -136,6 +136,12 @@ def test_bootstrap_missing_license_and_publication_approval_exit_nonzero(tmp_pat
 @pytest.fixture
 def connection(bootstrap, tmp_path, monkeypatch):
     # All histories and the fetched remote are throwaway local repositories.
+    home = tmp_path / "home"
+    policies = home / ".config/field-deployment"
+    policies.mkdir(parents=True)
+    (policies / "attribution-terms.txt").write_text("TestWriterQuasar\n")
+    (policies / "setup-terms.txt").write_text("PrivateSetupQuasar\n")
+    monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for key in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]:

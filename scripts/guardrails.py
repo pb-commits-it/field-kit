@@ -24,28 +24,20 @@ from _fieldkit_hook.binaries import (  # noqa: E402
     is_binary,
     manifest_entries,
 )
+from _fieldkit_hook.local_checks import (  # noqa: E402
+    DEFAULT_ATTRIBUTION_TERMS,
+    DEFAULT_SETUP_TERMS,
+    setup_history,
+    setup_staged,
+    setup_tree,
+)
 from _fieldkit_hook.name_check import DEFAULT_DENYLIST, check_bytes, check_text  # noqa: E402
 
 NAME = "pb-commits-it"
 EMAIL = "288492227+pb-commits-it@users.noreply.github.com"
 ZERO = "0" * 40
-_TOOLS = (
-    "claude",
-    "chatgpt",
-    "gpt",
-    "copilot",
-    "cursor",
-    "codex",
-    "gemini",
-    "grok",
-    "windsurf",
-    "aider",
-    "tabnine",
-    "replit",
-    "devin",
-)
-ATTRIBUTION = re.compile(r"(?im)^.*(?:co-authored-by\s*:|generated\s+(?:with|by)\b).*$")
-ASSISTANT = re.compile(r"\b(?:" + "|".join(_TOOLS) + r")\b", re.I)
+ATTRIBUTION = re.compile(r"(?im)^\s*(?:co-authored-by\s*:|generated\s+(?:with|by)\b)")
+LOCAL_TERMS: Path | None = None
 FORBIDDEN = re.compile(
     r"(?:^|/)(?:\.env(?:\..*)?|id_(?:rsa|ed25519)|credentials(?:\..*)?|"
     r"secrets?(?:\..*)?|private|raw-runs)(?:/|$)|\.(?:pem|key|p12|pfx)$",
@@ -67,31 +59,36 @@ def identity() -> bool:
 
 def message_ok(data: bytes) -> bool:
     text = data.decode("utf-8", errors="strict")
-    return not (ATTRIBUTION.search(text) or ASSISTANT.search(text))
+    return not ATTRIBUTION.search(text) and (LOCAL_TERMS is None or check_text(text, LOCAL_TERMS))
 
 
 def diff_ok(data: bytes) -> bool:
-    # Tool mentions in policy/tests are content, not attribution. Commit messages are stricter.
-    # Non-UTF8 fixture bytes are not attribution text. Private publication remains
-    # fail-closed in check_bytes; public history can inspect their ASCII diff lines.
     text = data.decode("utf-8", errors="replace")
-    for line in text.splitlines():
-        if not line.startswith("+") or line.startswith("+++"):
-            continue
-        if re.search(r"co-authored-by\s*:", line, re.I):
-            return False
-        if re.search(r"generated\s+(?:by|with)\b", line, re.I) and ASSISTANT.search(line):
-            return False
-    return True
+    return all(
+        not ATTRIBUTION.search(line[1:])
+        for line in text.splitlines()
+        if line.startswith("+") and not line.startswith("+++")
+    )
 
 
-def fleet(hook: str, args: list[str], data: bytes | None) -> bool:
-    path = Path.home() / ".config/git/hooks-fleet" / hook
+def chained_hook(hook: str, args: list[str], data: bytes | None) -> bool:
+    configured = subprocess.run(
+        ["git", "config", "--path", "--get", "fieldkit.chainedHooksPath"],
+        capture_output=True,
+        text=True,
+    )
+    if configured.returncode == 1:
+        return True
+    if configured.returncode != 0 or not configured.stdout.strip():
+        return False
+    directory = Path(configured.stdout.strip()).expanduser().resolve()
+    if directory == (Path.cwd() / ".githooks").resolve():
+        return False
+    path = directory / hook
     if not path.exists():
         return True
     if not os.access(path, os.X_OK):
         return False
-    # Capture output: a legacy scanner must not echo sensitive matches through this hook.
     result = subprocess.run([str(path), *args], input=data, capture_output=True)
     return result.returncode == 0
 
@@ -232,31 +229,51 @@ def history(revisions: list[str], private: bool, denylist: Path) -> bool:
 
 
 def main() -> int:
+    global LOCAL_TERMS
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["pre-commit", "commit-msg", "pre-push", "history"])
+    parser.add_argument(
+        "check", choices=["pre-commit", "commit-msg", "pre-push", "history", "setup"]
+    )
     parser.add_argument("args", nargs="*")
     parser.add_argument("--denylist", type=Path, default=DEFAULT_DENYLIST)
     parser.add_argument("--private", action="store_true")
     parser.add_argument("--ref")
+    parser.add_argument("--attribution-terms", type=Path, default=DEFAULT_ATTRIBUTION_TERMS)
+    parser.add_argument("--setup-terms", type=Path, default=DEFAULT_SETUP_TERMS)
+    parser.add_argument("--staged", action="store_true")
+    parser.add_argument("--tree", action="store_true")
     ns = parser.parse_args()
     try:
         original = Path(ns.args[0]).read_bytes() if ns.check == "commit-msg" else None
         incoming = sys.stdin.buffer.read() if ns.check == "pre-push" else None
-        if ns.check != "history" and not fleet(ns.check, ns.args, incoming):
-            raise ValueError("fleet")
+        if ns.check not in {"history", "setup"} and not chained_hook(ns.check, ns.args, incoming):
+            raise ValueError("chained hook failed")
+        if ns.check != "history" or ns.private:
+            if not check_text("", ns.setup_terms):
+                raise ValueError("local setup policy unavailable")
+            if ns.check != "setup":
+                if not check_text("", ns.attribution_terms):
+                    raise ValueError("local attribution policy unavailable")
+                LOCAL_TERMS = ns.attribution_terms
+        if (ns.staged or ns.tree) and ns.check != "setup":
+            raise ValueError("staged option requires setup check")
         if ns.check == "pre-commit":
-            ok = identity()
+            ok = identity() and setup_staged(ns.setup_terms)
         elif ns.check == "commit-msg":
             ok = (
                 identity()
                 and message_ok(original or b"")
                 and message_ok(Path(ns.args[0]).read_bytes())
+                and check_bytes(original or b"", ns.setup_terms)
+                and check_bytes(Path(ns.args[0]).read_bytes(), ns.setup_terms)
             )
         elif ns.check == "pre-push":
             ok = True
             for line in (incoming or b"").decode().splitlines():
                 local_ref, local, remote_ref, remote = line.split()
                 if not all(ref_ok(ref, True, ns.denylist) for ref in [local_ref, remote_ref]):
+                    ok = False
+                if not check_text(remote_ref, ns.setup_terms):
                     ok = False
                 if local == ZERO:
                     continue
@@ -268,7 +285,21 @@ def main() -> int:
                         raise ValueError("sha")
                     git("cat-file", "-e", remote + "^{commit}")
                     revisions.append("^" + remote)
-                ok = history(revisions, True, ns.denylist) and ok
+                ok = (
+                    history(revisions, True, ns.denylist)
+                    and setup_history(local, ns.setup_terms)
+                    and ok
+                )
+        elif ns.check == "setup":
+            if len(ns.args) > 1 or any(arg.startswith("-") for arg in ns.args):
+                raise ValueError("setup expects one commit")
+            ok = (
+                setup_staged(ns.setup_terms, tree=ns.tree)
+                if ns.staged
+                else (setup_tree if ns.tree else setup_history)(
+                    ns.args[0] if ns.args else "HEAD", ns.setup_terms
+                )
+            )
         else:
             if not ns.args or any(arg.startswith("-") for arg in ns.args):
                 raise ValueError("range")

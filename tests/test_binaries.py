@@ -78,12 +78,24 @@ def test_synthetic_fonts_pass_history_with_bound_manifest(repository, suffix):
     (repo / name).write_bytes(body)
     (repo / "licenses").mkdir()
     (repo / "licenses/font.txt").write_text("Synthetic test license text\n")
-    (repo / ".field").mkdir()
+    (repo / ".field").mkdir(exist_ok=True)
     (repo / ".field/binaries.json").write_text(
         json.dumps({"schema": "field.binaries.v1", "files": [entry_for(name, body)]})
     )
     assert run(repo, env, "git", "add", "fonts", "licenses", ".field").returncode == 0
-    assert run(repo, env, "git", "commit", "-m", "Add synthetic font fixture").returncode == 0
+    assert (
+        run(
+            repo,
+            env,
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-m",
+            "Add synthetic font fixture",
+        ).returncode
+        == 0
+    )
     for private in [False, True]:
         args = ["--private", "--denylist", str(policy)] if private else []
         result = run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD", *args)
@@ -130,14 +142,26 @@ def test_binary_failures_name_path_and_exit_nonzero(repository, failure):
     (repo / name).write_bytes(body)
     (repo / "licenses").mkdir()
     (repo / "licenses/font.txt").write_text("Synthetic test license text\n")
-    (repo / ".field").mkdir()
+    (repo / ".field").mkdir(exist_ok=True)
     (repo / ".field/binaries.json").write_text(
         json.dumps(
             {"schema": "field.binaries.v1", "files": [] if failure == "missing-entry" else [item]}
         )
     )
     assert run(repo, env, "git", "add", "fonts", "licenses", ".field").returncode == 0
-    assert run(repo, env, "git", "commit", "-m", "Add synthetic font fixture").returncode == 0
+    assert (
+        run(
+            repo,
+            env,
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-m",
+            "Add synthetic font fixture",
+        ).returncode
+        == 0
+    )
     result = run(
         repo,
         env,
@@ -157,7 +181,19 @@ def test_unreviewed_binary_kind_fails_closed(repository):
     repo, env, _ = repository
     (repo / "example.pdf").write_bytes(b"%PDF-1.7\nsynthetic test fixture\n")
     assert run(repo, env, "git", "add", "example.pdf").returncode == 0
-    assert run(repo, env, "git", "commit", "-m", "Add format refusal fixture").returncode == 0
+    assert (
+        run(
+            repo,
+            env,
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-m",
+            "Add format refusal fixture",
+        ).returncode
+        == 0
+    )
     result = run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD")
     assert result.returncode != 0 and "example.pdf" in result.stdout
 
@@ -170,16 +206,40 @@ def test_font_manifest_is_checked_in_every_tree_even_when_blob_unchanged(reposit
     (repo / name).write_bytes(body)
     (repo / "licenses").mkdir()
     (repo / "licenses/font.txt").write_text("Synthetic test license\n")
-    (repo / ".field").mkdir()
+    (repo / ".field").mkdir(exist_ok=True)
     manifest = repo / ".field/binaries.json"
     manifest.write_text(
         json.dumps({"schema": "field.binaries.v1", "files": [entry_for(name, body)]})
     )
     assert run(repo, env, "git", "add", "fonts", "licenses", ".field").returncode == 0
-    assert run(repo, env, "git", "commit", "-m", "Add bound font fixture").returncode == 0
+    assert (
+        run(
+            repo,
+            env,
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-m",
+            "Add bound font fixture",
+        ).returncode
+        == 0
+    )
     manifest.write_text(json.dumps({"schema": "field.binaries.v1", "files": []}))
     assert run(repo, env, "git", "add", ".field").returncode == 0
-    assert run(repo, env, "git", "commit", "-m", "Remove fixture declaration").returncode == 0
+    assert (
+        run(
+            repo,
+            env,
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-m",
+            "Remove fixture declaration",
+        ).returncode
+        == 0
+    )
     assert (
         run(
             repo,
@@ -217,7 +277,7 @@ def test_clearance_uses_font_projection_and_binds_binary_inventory(repository, t
     (repo / name).write_bytes(body)
     (repo / "licenses").mkdir()
     (repo / "licenses/font.txt").write_text("Synthetic test license\n")
-    (repo / ".field").mkdir()
+    (repo / ".field").mkdir(exist_ok=True)
     path = repo / ".field/binaries.json"
     path.write_text(json.dumps({"schema": "field.binaries.v1", "files": [entry_for(name, body)]}))
     assert run(repo, env, "git", "add", "fonts", "licenses", ".field").returncode == 0

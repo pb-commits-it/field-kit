@@ -19,6 +19,10 @@ def repository(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     repo.mkdir()
     home = tmp_path / "home"
     home.mkdir()
+    policies = home / ".config/field-deployment"
+    policies.mkdir(parents=True)
+    (policies / "attribution-terms.txt").write_text("TestWriterQuasar\nTestHelperNova\n")
+    (policies / "setup-terms.txt").write_text("PrivateSetupQuasar\n")
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(home),
@@ -30,6 +34,13 @@ def repository(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     )
     subprocess.run(
         [str(ROOT / "scripts/install-guardrails.sh"), str(repo)],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "fieldkit.chainedHooksPath", str(home / ".config/git/base-hooks")],
+        cwd=repo,
         env=env,
         check=True,
         capture_output=True,
@@ -82,36 +93,36 @@ def test_identity_passes_and_rejects_author_and_committer(
     "message",
     [
         "Co-" + "authored-by: Example <nobody@example.invalid>",
-        "Built with " + "Co" + "dex",
+        "Built with TestWriterQuasar",
         "Generated " + "by a helper",
-        "Use " + "cHaT" + "gPt",
+        "Use tEsThElPeRnOvA",
     ],
 )
-def test_messages_reject_forbidden_original_even_after_fleet_strips(
+def test_messages_reject_forbidden_original_even_after_prior_strips(
     repository: tuple[Path, dict[str, str], Path],
     message: str,
 ) -> None:
     repo, env, _ = repository
-    fleet = Path(env["HOME"]) / ".config/git/hooks-fleet"
-    fleet.mkdir(parents=True)
-    hook = fleet / "commit-msg"
+    prior = Path(env["HOME"]) / ".config/git/base-hooks"
+    prior.mkdir(parents=True)
+    hook = prior / "commit-msg"
     hook.write_text(
-        '#!/bin/sh\nprintf "Safe revised text\\n" > "$1"\nprintf "called\\n" > fleet-called\n'
+        '#!/bin/sh\nprintf "Safe revised text\\n" > "$1"\nprintf "called\\n" > prior-called\n'
     )
     hook.chmod(0o755)
     source = repo / "message"
     source.write_text(message)
     result = run(repo, env, ".githooks/commit-msg", str(source))
-    assert (repo / "fleet-called").exists()
+    assert (repo / "prior-called").exists()
     assert source.read_text() == "Safe revised text\n"
     assert result.returncode != 0 and result.stdout.strip() == "FAIL"
     source.write_text("Add useful feature\n")
     assert run(repo, env, ".githooks/commit-msg", str(source)).returncode == 0
 
 
-def test_all_hooks_propagate_fleet_failure(repository: tuple[Path, dict[str, str], Path]) -> None:
+def test_all_hooks_propagate_prior_failure(repository: tuple[Path, dict[str, str], Path]) -> None:
     repo, env, _ = repository
-    directory = Path(env["HOME"]) / ".config/git/hooks-fleet"
+    directory = Path(env["HOME"]) / ".config/git/base-hooks"
     directory.mkdir(parents=True)
     for name in ["pre-commit", "commit-msg", "pre-push"]:
         hook = directory / name
@@ -123,19 +134,19 @@ def test_all_hooks_propagate_fleet_failure(repository: tuple[Path, dict[str, str
         assert run(repo, env, f".githooks/{name}", *args, data="").returncode != 0
 
 
-def test_pre_push_passes_and_replays_stdin_to_fleet(
+def test_pre_push_passes_and_replays_stdin_to_prior(
     repository: tuple[Path, dict[str, str], Path],
 ) -> None:
     repo, env, denylist = repository
     sha = commit(repo, env)
-    directory = Path(env["HOME"]) / ".config/git/hooks-fleet"
+    directory = Path(env["HOME"]) / ".config/git/base-hooks"
     directory.mkdir(parents=True)
     hook = directory / "pre-push"
-    hook.write_text("#!/bin/sh\ncat > fleet-input\n")
+    hook.write_text("#!/bin/sh\ncat > prior-input\n")
     hook.chmod(0o755)
     result = push_check(repo, env, denylist, sha)
     assert result.returncode == 0 and result.stdout.strip() == "PASS"
-    assert sha in (repo / "fleet-input").read_text()
+    assert sha in (repo / "prior-input").read_text()
 
 
 @pytest.mark.parametrize(
@@ -253,13 +264,13 @@ def test_annotated_tag_checks_object_and_pushed_ref(repository, kind):
     if kind == "tagger":
         tag_env = env | {"GIT_COMMITTER_EMAIL": "wrong@example.invalid"}
     elif kind == "message":
-        message = "Generated " + "by " + "Claude"
+        message = "Generated " + "by " + "TestWriterQuasar"
     elif kind == "private-message":
         message = "PrivateTestQuasar"
     elif kind == "private-ref":
         name += "-PrivateTestQuasar"
     elif kind == "attributed-ref":
-        name += "-" + "codex"
+        name += "-" + "TestWriterQuasar"
     assert run(repo, tag_env, "git", "tag", "-a", name, "-m", message).returncode == 0
     oid = run(repo, env, "git", "rev-parse", name).stdout.strip()
     ref = "refs/tags/" + name
@@ -309,7 +320,19 @@ def test_public_history_handles_technical_prose_and_reports_unsupported_binary(r
     )
     (repo / "example.ebcdic").write_bytes("EXAMPLE CLAIM 000123".encode("cp037"))
     assert run(repo, env, "git", "add", "example.ebcdic").returncode == 0
-    assert run(repo, env, "git", "commit", "-m", "Add legacy encoding fixture").returncode == 0
+    assert (
+        run(
+            repo,
+            env,
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-m",
+            "Add legacy encoding fixture",
+        ).returncode
+        == 0
+    )
     result = run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD")
     assert result.returncode != 0 and "example.ebcdic" in result.stdout
     assert "UnicodeDecodeError" not in result.stdout + result.stderr
@@ -317,7 +340,7 @@ def test_public_history_handles_technical_prose_and_reports_unsupported_binary(r
 
 def test_public_history_still_rejects_attribution_in_source(repository):
     repo, env, _ = repository
-    commit(repo, env, "Generated " + "by " + "Claude\n")
+    commit(repo, env, "Generated " + "by " + "TestWriterQuasar\n")
     assert (
         run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD").returncode != 0
     )

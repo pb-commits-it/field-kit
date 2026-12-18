@@ -8,6 +8,6 @@ The scoring method field.ticket-score.v1 counts all declared cases, including fa
 
 The generic trace projection has its own field.trace.v1 schema and 1.0.0 projection version. Its ordered events must match the envelope and reference verified public evidence.
 
-Tremble compatibility: not yet validated. No Tremble schema exists yet to validate against. The trace projection is versioned so that an adapter can be added when one does.
+Downstream trace compatibility is not yet validated. No downstream schema is available to validate against. The trace projection is versioned so that an adapter can be added when a contract is published.
 
-Build and validate that adapter against the actual published contract when it becomes available, no later than project 12, whose admin view opens traces in Tremble. No adapter or compatibility claim is part of this implementation.
+Build and validate an adapter against the actual published contract when it becomes available. No adapter or compatibility claim is part of this implementation.

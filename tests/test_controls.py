@@ -72,6 +72,12 @@ def test_workflow_policy_accepts_all_profiles(tmp_path: Path) -> None:
 
 @pytest.fixture
 def mock_api(tmp_path: Path) -> tuple[dict[str, str], Path]:
+    home = tmp_path / "home"
+    policies = home / ".config/field-deployment"
+    policies.mkdir(parents=True)
+    (policies / "review-policy.json").write_text(
+        json.dumps({"reviewer_family": "family-b", "reviewer_model": "model-x"})
+    )
     executable = tmp_path / "gh"
     executable.write_text("""#!/usr/bin/env python3
 import json, os, sys
@@ -87,7 +93,8 @@ if '/pulls/' in args[-1]:
  print(json.dumps({'state':'open','head':{'sha':'b'*40 if scenario=='stale' else 'a'*40},'base':{'repo':{'full_name':'pb-commits-it/example'}}})); sys.exit(0)
 if '--method' in args:
  body=json.load(sys.stdin)
- if '/statuses/' in ' '.join(args): print(json.dumps(body)); sys.exit(0)
+ if '/statuses/' in ' '.join(args):
+  (folder/'status.json').write_text(json.dumps(body)); print(json.dumps(body)); sys.exit(0)
  counter=folder/'counter'
  number=int(counter.read_text())+1 if counter.exists() else 1
  counter.write_text(str(number))
@@ -112,9 +119,9 @@ print(json.dumps(body))
             {
                 "schema": "field.review.v1",
                 "reviewed_sha": "a" * 40,
-                "builder_family": "openai",
-                "reviewer_family": "gemini",
-                "reviewer_model": "gemini-4-carbon-high",
+                "builder_family": "family-a",
+                "reviewer_family": "family-b",
+                "reviewer_model": "model-x",
                 "verdict": "PASS",
             }
         )
@@ -122,6 +129,7 @@ print(json.dumps(body))
     return {
         "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
         "MOCK_API_DIRECTORY": str(tmp_path),
+        "HOME": str(home),
     }, review
 
 
@@ -134,6 +142,9 @@ def test_review_status_mock_posts_exact_head(mock_api: tuple[dict[str, str], Pat
     calls = (review.parent / "calls.jsonl").read_text()
     assert '"--user", "pb-commits-it"' in calls
     assert "/statuses/" + "a" * 40 in calls
+    status = json.loads((review.parent / "status.json").read_text())
+    assert status["context"] == "review/independent"
+    assert status["description"] == "Independent review PASS on aaaaaaa"
 
 
 @pytest.mark.parametrize(
@@ -146,7 +157,7 @@ def test_review_status_failure_exits_nonzero(
     env, review = mock_api
     data = json.loads(review.read_text())
     if failure == "same-family":
-        data["reviewer_family"] = "openai"
+        data["reviewer_family"] = "family-a"
     elif failure == "changes-requested":
         data["verdict"] = "CHANGES_REQUESTED"
     elif failure == "malformed":
@@ -186,7 +197,7 @@ def test_main_requires_pr_strict_checks_and_release_tags_are_locked() -> None:
     checks = types["required_status_checks"]["parameters"]
     assert checks["strict_required_status_checks_policy"]
     assert not checks["do_not_enforce_on_create"]
-    assert "review/cross-family" in {c["context"] for c in checks["required_status_checks"]}
+    assert "review/independent" in {c["context"] for c in checks["required_status_checks"]}
     tags = json.loads((ROOT / "templates/rulesets/release-tags.json").read_text())
     assert {"creation", "update", "deletion"} <= {r["type"] for r in tags["rules"]}
 
@@ -308,3 +319,34 @@ def test_workflow_policy_accepts_an_alias_above_repository_root(tmp_path):
     alias = tmp_path / "ancestor"
     alias.symlink_to(actual, target_is_directory=True)
     assert command("check_workflows.py", str(alias / "repo")).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "failure", ["missing", "empty", "wrong-model", "wrong-family", "same-builder", "duplicate-key"]
+)
+def test_review_policy_is_local_and_fails_before_api_calls(mock_api, failure):
+    env, review = mock_api
+    policy = Path(env["HOME"]) / ".config/field-deployment/review-policy.json"
+    if failure == "missing":
+        policy.rename(policy.with_suffix(".saved"))
+    elif failure == "empty":
+        policy.write_text("{}")
+    elif failure == "same-builder":
+        document = json.loads(review.read_text())
+        document["builder_family"] = "family-b"
+        review.write_text(json.dumps(document))
+    elif failure == "duplicate-key":
+        policy.write_text(
+            '{"reviewer_family":"family-b","reviewer_model":"model-x","reviewer_model":"model-x"}'
+        )
+    else:
+        document = json.loads(policy.read_text())
+        document["reviewer_model" if failure == "wrong-model" else "reviewer_family"] = (
+            "synthetic-other"
+        )
+        policy.write_text(json.dumps(document))
+    result = command(
+        "github_controls.py", "review", "pb-commits-it/example", "7", str(review), env=env
+    )
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert not (review.parent / "calls.jsonl").exists()

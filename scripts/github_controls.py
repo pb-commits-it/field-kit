@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 ACCOUNT = "pb-commits-it"
-CONTEXT = "review/cross-family"
+CONTEXT = "review/independent"
 
 
 def gh(*args: str, body: Any = None) -> Any:
@@ -39,6 +39,26 @@ def repository(value: str) -> str:
     return value
 
 
+def review_policy() -> dict[str, str]:
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("invalid local review policy")
+            result[key] = value
+        return result
+
+    path = Path.home() / ".config/field-deployment/review-policy.json"
+    policy = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    if (
+        not isinstance(policy, dict)
+        or set(policy) != {"reviewer_family", "reviewer_model"}
+        or any(not isinstance(value, str) or not value.strip() for value in policy.values())
+    ):
+        raise ValueError("invalid local review policy")
+    return policy
+
+
 def review_status(repo: str, number: int, review: Path) -> None:
     repo = repository(repo)
     if number <= 0:
@@ -56,12 +76,15 @@ def review_status(repo: str, number: int, review: Path) -> None:
         raise ValueError("invalid review document")
     if not re.fullmatch(r"[0-9a-f]{40}", document["reviewed_sha"]):
         raise ValueError("invalid reviewed commit")
+    policy = review_policy()
     if (
-        document["reviewer_family"] != "gemini"
-        or document["reviewer_model"] != "gemini-4-carbon-high"
-        or document["builder_family"] not in {"openai", "anthropic"}
+        document["reviewer_family"] != policy["reviewer_family"]
+        or document["reviewer_model"] != policy["reviewer_model"]
+        or not isinstance(document["builder_family"], str)
+        or not document["builder_family"].strip()
+        or document["builder_family"] == document["reviewer_family"]
     ):
-        raise ValueError("review family does not meet policy")
+        raise ValueError("review does not meet local policy")
     if document["verdict"] not in {"PASS", "CHANGES_REQUESTED"}:
         raise ValueError("unknown verdict")
     account()
@@ -83,9 +106,7 @@ def review_status(repo: str, number: int, review: Path) -> None:
         body={
             "state": state,
             "context": CONTEXT,
-            "description": "Independent review passed"
-            if state == "success"
-            else "Review changes requested",
+            "description": f"Independent review {document['verdict']} on {document['reviewed_sha'][:7]}",
         },
     )
     if result.get("context") != CONTEXT or result.get("state") != state:
