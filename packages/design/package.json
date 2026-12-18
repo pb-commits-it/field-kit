@@ -1,0 +1,52 @@
+{
+  "name": "@field-kit/design",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Design tokens, OFL type, marks, the field hub bar and the demo plate shared by field-kit consumers.",
+  "type": "module",
+  "engines": {
+    "node": "24.8.0"
+  },
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./tokens.json": "./tokens/tokens.json",
+    "./css/*": "./css/*",
+    "./fonts/*": "./fonts/*",
+    "./svg/*": "./svg/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "css",
+    "fonts",
+    "svg",
+    "tokens",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "tokens": "node scripts/build-tokens.ts",
+    "svg": "node scripts/build-svg.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --maxWorkers=1",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@fontsource-variable/big-shoulders-display": "5.3.1",
+    "@fontsource-variable/instrument-sans": "5.3.1",
+    "@fontsource-variable/martian-mono": "5.3.1",
+    "@fontsource/barlow": "5.3.1",
+    "@types/jsdom": "21.1.7",
+    "@types/node": "24.10.1",
+    "jsdom": "26.1.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
