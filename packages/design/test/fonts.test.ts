@@ -81,7 +81,7 @@ test('each font records its source package and copyright, and ships its OFL lice
   }
 });
 
-test('fonts.css declares each file once, with the family and weights recorded for it', () => {
+test('fonts.css declares each file once, with the family and weights SOURCES.json lists for it', () => {
   const faces = [...CSS.matchAll(/@font-face\s*{([^}]*)}/g)].map((m) => {
     const body = m[1] ?? '';
     return {
