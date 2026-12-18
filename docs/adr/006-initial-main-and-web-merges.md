@@ -4,9 +4,17 @@ Status: owner decision recorded 2026-12-18; publication implementation tested lo
 
 Ordinary commits require the personal noreply author and committer. Only a commit
 with at least two parents may use exactly `GitHub <noreply@github.com>` as committer;
-its author must still be `pb-commits-it <288492227+pb-commits-it@users.noreply.github.com>`.
+its author email must still be `288492227+pb-commits-it@users.noreply.github.com`.
+Only this web-flow merge case permits a different author name, because GitHub uses
+the account's profile name. The name passes the same attribution checks and, in
+private history checks, the confidential name policy. Ordinary commits and merges
+with a personal committer retain the exact `pb-commits-it` author name.
 Before any web merge, enable GitHub's **Keep my email address private** account
-setting and verify that the author uses this address. A mismatched merge author
+setting when available, and always request this exact address explicitly with
+`gh pr merge --merge --author-email 288492227+pb-commits-it@users.noreply.github.com
+--match-head-commit <reviewed-sha>`. A refused or unreadable privacy state remains
+unconfirmed; never omit the author argument after a rejection. Read back every
+reachable branch/tag commit after the merge and before publication. A mismatched merge author
 fails with a fixed privacy-precondition diagnostic. No other identity is accepted.
 Main's pull-request rule permits only `merge`: squash is forbidden and rebasing
 would rewrite the original commit timestamps. Readback verifies this exact list.
@@ -59,7 +67,7 @@ The private history check runs on both inputs and the actual two-parent result.
 There is no rebase, history rewrite or timestamp change to existing commits. An
 unexpected failure leaves the merge state available for inspection, never resets
 or deletes it. A new merge SHA requires a fresh independent review. Later changes
-use pull requests, and the initial web merge still waits for the privacy setting.
+use pull requests, with explicit noreply authors and recorded identity readbacks.
 
 The [GitHub Rulesets API](https://docs.github.com/en/rest/repos/rules#create-a-repository-ruleset)
 is the ruleset readback contract. Additional server-default dictionary fields are

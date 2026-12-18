@@ -275,6 +275,46 @@ def test_web_flow_identity_requires_merge_and_personal_author(repository, kind):
 
 
 @pytest.mark.parametrize(
+    "author_name,author_email,web_committer,merge,passes",
+    [
+        ("Paul", IDENTITY, True, True, True),
+        ("Paul", "wrong@example.invalid", True, True, False),
+        ("Paul", IDENTITY, True, False, False),
+        ("Paul", IDENTITY, False, False, False),
+        ("Paul", IDENTITY, False, True, False),
+        ("TestWriterQuasar", IDENTITY, True, True, False),
+        ("PrivateTestQuasar", IDENTITY, True, True, False),
+        ("Generated " + "by Example", IDENTITY, True, True, False),
+    ],
+)
+def test_web_merge_profile_name_is_scoped_and_scanned(
+    repository, author_name, author_email, web_committer, merge, passes
+):
+    repo, env, denylist = repository
+    first = commit(repo, env)
+    second = commit(repo, env, "next example\n")
+    tree = run(repo, env, "git", "rev-parse", "HEAD^{tree}").stdout.strip()
+    overrides = {"GIT_AUTHOR_NAME": author_name, "GIT_AUTHOR_EMAIL": author_email}
+    if web_committer:
+        overrides |= {"GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.com"}
+    parents = ["-p", second] + (["-p", first] if merge else [])
+    created = run(
+        repo, env | overrides, "git", "commit-tree", tree, *parents, data="Merge example\n"
+    )
+    assert created.returncode == 0
+    sha = created.stdout.strip()
+    result = push_check(repo, env, denylist, sha)
+    assert (result.returncode == 0) == passes
+    if not passes:
+        assert result.stdout.startswith("FAIL:") and sha in result.stdout
+        assert author_name not in result.stdout + result.stderr
+    if passes or author_name.startswith("Generated "):
+        # Hosted history has no local lists; its generic attribution check remains active.
+        public = run(repo, env, sys.executable, "scripts/guardrails.py", "history", sha)
+        assert (public.returncode == 0) == passes
+
+
+@pytest.mark.parametrize(
     "kind", ["valid", "tagger", "message", "private-message", "private-ref", "attributed-ref"]
 )
 def test_annotated_tag_checks_object_and_pushed_ref(repository, kind):

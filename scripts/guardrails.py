@@ -179,11 +179,17 @@ def history(revisions: list[str], private: bool, denylist: Path) -> bool:
         checkpoint("history commit", sha)
         fields = git("show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00%B", sha).split(b"\0", 4)
         parents = git("show", "-s", "--format=%P", sha).split()
-        author_ok = fields[:2] == [NAME.encode(), EMAIL.encode()]
         committer_ok = fields[2:4] == [NAME.encode(), EMAIL.encode()]
         web_merge = len(parents) >= 2 and fields[2:4] == [b"GitHub", b"noreply@github.com"]
+        author_ok = fields[:2] == [NAME.encode(), EMAIL.encode()] or (
+            web_merge and fields[1] == EMAIL.encode()
+        )
         if not author_ok or not (committer_ok or web_merge):
             return checked(False, "history author/committer identity; enable email privacy", sha)
+        if web_merge and (
+            not message_ok(fields[0]) or (private and not check_bytes(fields[0], denylist))
+        ):
+            return checked(False, "history author-name attribution or name policy", sha)
         if not message_ok(fields[4]) or (private and not check_bytes(fields[4], denylist)):
             return checked(False, "history commit-message attribution or name policy", sha)
         diff = git("diff-tree", "--root", "--no-commit-id", "-p", "--no-ext-diff", sha)
