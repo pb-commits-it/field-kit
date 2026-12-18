@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 
 const canonical = value => Array.isArray(value) ? `[${value.map(canonical).join(",")}]` : value && typeof value === "object" ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}` : JSON.stringify(value);
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -34,7 +34,7 @@ try {
   const manifestPath = resolve(process.argv[2]);
   const root = realpathSync(execFileSync("git", ["-C", dirname(manifestPath), "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim());
   const manifestName = "release/release.json", receiptName = "release/clearance.json", tag = process.argv[4];
-  if (manifestPath !== resolve(root, manifestName) || !/^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/.test(tag)) throw Error("release path or tag");
+  if ((basename(manifestPath) !== "release.json" || basename(dirname(manifestPath)) !== "release" || realpathSync(dirname(dirname(manifestPath))) !== root) || !/^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/.test(tag)) throw Error("release path or tag");
   pathInside(root, manifestName);
   const names = new Set(execFileSync("git", ["-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean));
   function walk(relative) {

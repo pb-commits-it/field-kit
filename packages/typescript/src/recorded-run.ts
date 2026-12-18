@@ -15,6 +15,12 @@ export function validate(value: unknown, schema: string): asserts value is JsonO
   if (!validators.get(schema)!(value)) throw new Error("Schema validation failed");
   rejectPrivate(value);
 }
+export function validateRun(value: unknown): asserts value is JsonObject {
+  if (!value || typeof value !== "object" || !("schema" in value)) throw new Error("Missing run schema");
+  const schema = value.schema === "field.recorded-run.v1" ? "recorded-run.v1.json" : value.schema === "field.example-run.v1" ? "example-run.v1.json" : null;
+  if (!schema) throw new Error("Unknown run schema");
+  validate(value, schema);
+}
 export function recompute(raw: JsonObject): JsonObject {
   validate(raw, "ticket-score.v1.json");
   const ids = raw.cases.map((c: JsonObject) => c.id) as string[];
@@ -33,7 +39,8 @@ export function recompute(raw: JsonObject): JsonObject {
   return result;
 }
 export class VerifiedRun {
-  constructor(readonly manifest: JsonObject, private readonly contents: Map<string, Buffer>, readonly manifestSha256: string) {}
+  readonly isRecorded: boolean;
+  constructor(readonly manifest: JsonObject, private readonly contents: Map<string, Buffer>, readonly manifestSha256: string) { this.isRecorded = manifest.schema === "field.recorded-run.v1"; }
   read(path: string): Buffer {
     const body = this.contents.get(path);
     if (!body) throw new Error("Unlisted replay file");
@@ -48,7 +55,7 @@ export function verify(manifestPath: string, releasePath = resolve(dirname(manif
   const bytes = readFileSync(manifestPath);
   const manifest = parseJson(bytes);
   const release = parseJson(readFileSync(releasePath));
-  validate(manifest, "recorded-run.v1.json");
+  validateRun(manifest);
   validate(release, "recorded-release.v1.json");
   if (canonical(release.manifest) !== canonical({ path: basename(manifestPath), bytes: bytes.length, sha256: digest(bytes) })) throw new Error("Release mismatch");
   const inventory = manifest.files.map((f: JsonObject) => ({ path: f.path, bytes: f.bytes, sha256: f.sha256 }));
@@ -123,7 +130,7 @@ export function writeBundle(directory: string, manifest: JsonObject, payloads: R
   const final = replace(structuredClone(manifest));
   if (resolved.size !== Object.keys(payloads).length) throw new Error("Unreferenced payload");
   final.files = entries.sort((a, b) => a.path < b.path ? -1 : 1);
-  validate(final, "recorded-run.v1.json");
+  validateRun(final);
   const bytes = Buffer.from(canonical(final));
   material.set("manifest.json", bytes);
   material.set("release.json", Buffer.from(canonical({ schema: "field.recorded-release.v1", manifest: { path: "manifest.json", bytes: bytes.length, sha256: digest(bytes) }, files: final.files.map((f: JsonObject) => ({ path: f.path, bytes: f.bytes, sha256: f.sha256 })) })));

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { canonical, parseJson } from "../src/common.js";
 import { labels, registerDemoLabel } from "../src/demo-label.js";
 import { checkText, checkCandidate } from "../src/name-check.js";
-import { validate, verify, writeBundle } from "../src/recorded-run.js";
+import { validate, verify, writeBundle, VerifiedRun } from "../src/recorded-run.js";
 import { generate } from "../src/synthetic.js";
 
 const fixtures = resolve("tests/fixtures");
@@ -16,8 +16,9 @@ describe("shared contracts", () => {
     expect(canonical(generate(8))).not.toBe(canonical(generate(7)));
     expect(() => generate(-1)).toThrow();
   });
-  it("validates and replays the shared example recording", () => {
+  it("validates and replays the shared example bundle", () => {
     const run = verify(join(fixtures, "recorded-trace-example/manifest.json"));
+    expect(run.isRecorded).toBe(false);
     expect(run.manifest.evaluation.aggregates.denominator).toBe(2);
     expect(run.events()[1].state).toBe("missing");
     expect(() => run.read("unlisted.txt")).toThrow();
@@ -76,4 +77,25 @@ it("matches Python suffix, multi-token resemblance and Unicode fixtures", () => 
     expect(checkText(sample.text, path)).toBe(sample.content);
     expect(checkCandidate(sample.candidate, path)).toBe(sample.decision);
   }
+});
+
+it("rejects example labels and dates that claim a recording", () => {
+  const example = verify(join(fixtures, "recorded-trace-example/manifest.json"));
+  expect(example.isRecorded).toBe(false);
+  for (const change of [
+    (m: any) => { m.labels.recorded = true; },
+    (m: any) => { m.identity.recorded_at = "2026-12-18T00:00:00Z"; },
+    (m: any) => { m.schema = "field.recorded-run.v1"; },
+  ]) {
+    const changed = structuredClone(example.manifest); change(changed);
+    expect(() => validate(changed, "example-run.v1.json")).toThrow();
+  }
+  const contract = structuredClone(example.manifest);
+  contract.schema = "field.recorded-run.v1";
+  delete contract.labels.example; contract.labels.recorded = true;
+  delete contract.identity.recorded_at_unavailable_reason; contract.identity.recorded_at = "2026-12-18T00:00:00Z";
+  expect(() => validate(contract, "recorded-run.v1.json")).toThrow();
+  contract.provenance.evidence_kind = "captured";
+  validate(contract, "recorded-run.v1.json");
+  expect(new VerifiedRun(contract, new Map(), "0".repeat(64)).isRecorded).toBe(true);
 });

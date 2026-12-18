@@ -125,7 +125,10 @@ def scratch(source: Path, candidate: Path, destination: Path, nginx: str) -> Non
     def copy_config(path: Path) -> Path:
         nonlocal candidate_included
         # Replace the existing field vhost at its current include position.
-        replacing = path.absolute() == source / "conf.d/field.drbee.me.conf"
+        replacing = (
+            path.parent.resolve() / path.name
+            == (source / "conf.d").resolve() / "field.drbee.me.conf"
+        )
         path = path.resolve()
         if path in active:
             raise ValueError("include cycle")
@@ -151,10 +154,13 @@ def scratch(source: Path, candidate: Path, destination: Path, nginx: str) -> Non
     config = copy_config(source / "nginx.conf")
     candidate_target = destination / "field-candidate.conf"
     candidate_target.write_text(rewrite(candidate, candidate_text, candidate_target))
-    result = subprocess.run(
-        [nginx, "-t", "-e", str(destination / "logs/bootstrap-error.log"), "-c", str(config)],
-        capture_output=True,
-    )
+    help_result = subprocess.run([nginx, "-h"], capture_output=True, text=True)
+    if help_result.returncode:
+        raise ValueError("nginx help failed")
+    options = [nginx, "-t"]
+    if re.search(r"(?:^|\s)-e\s", help_result.stdout + help_result.stderr):
+        options += ["-e", str(destination / "logs/bootstrap-error.log")]
+    result = subprocess.run([*options, "-c", str(config)], capture_output=True)
     if result.returncode:
         raise ValueError("scratch syntax check failed")
 

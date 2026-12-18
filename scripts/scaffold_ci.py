@@ -40,6 +40,10 @@ def main() -> int:
             "scripts/install_gitleaks.py",
             "toolchain/gitleaks.json",
             "python/fieldkit/name_check.py",
+            "python/fieldkit/binaries.py",
+            "python/fieldkit/schemas/binaries.v1.json",
+            "scripts/setup-guardrail-tools.sh",
+            "toolchain/font-requirements.txt",
         ]
         if args.profile != "web-static":
             names += [

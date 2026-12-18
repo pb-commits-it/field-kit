@@ -22,5 +22,6 @@ if [ "$profile" != python ]; then
   [ "$(npm --version)" = 11.6.0 ] || { echo FAIL; exit 1; }
   npm ci --ignore-scripts --no-audit --no-fund
 fi
+scripts/setup-guardrail-tools.sh
 python3 scripts/install_gitleaks.py
 scripts/install-guardrails.sh .

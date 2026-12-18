@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .binaries import BinaryFailure
 from .clearance import RECEIPT, issue, publication_paths, verify_release
 from .common import InvalidArtifact, canonical
 from .name_check import DEFAULT_DENYLIST, check_candidate, check_text
@@ -39,7 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "recorded":
-            verify(args.manifest, args.release)
+            bundle = verify(args.manifest, args.release)
+            print("PASS " + bundle.manifest["schema"])
+            return 0
         elif args.command == "clearance":
             if args.operation == "verify":
                 verify_release(args.manifest, args.trusted_keys, args.tag)
@@ -70,6 +73,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if verdict == "pass" else 1
         print("PASS")
         return 0
+    except BinaryFailure as error:
+        print(f"FAIL {error.path}: {error.reason}")
+        return 1
     except (OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError):
         # No exception text: an invalid public artifact can itself contain private material.
         print("FAIL")

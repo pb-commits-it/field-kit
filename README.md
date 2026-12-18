@@ -43,6 +43,8 @@ The project supplies its own dependency manifests and lockfiles first. Scaffoldi
 uv run --locked field-kit recorded verify tests/fixtures/recorded-trace-example/manifest.json
 ```
 
+The example fixture verifies as `PASS field.example-run.v1`; it is not a recording. Real captured bundles use `field.recorded-run.v1`. TypeScript readers use `bundle.isRecorded` to select Example or Recorded labels; pass `{ evidence: bundle.isRecorded, example: !bundle.isRecorded }` to the functional label helper. Both schemas receive the same integrity and score checks. See [ADR 007](docs/adr/007-example-envelopes.md).
+
 Python exports `fieldkit.recorded.write_bundle`, `verify` and the returned replay reader. TypeScript exports `writeBundle`, `verify` and `VerifiedRun`. Both use the schemas under `python/fieldkit/schemas/`. Nanosecond timestamps remain decimal strings. Unavailable metrics retain null values and reasons. Per-case scoring evidence accounts for failures and missing attempts; published totals are recomputed locally. The verifier does not recreate historical inference or independently adjudicate scoring annotations.
 
 `fieldkit.synthetic.generate(seed, split)` and the TypeScript `generate` function produce byte-identical data for the same public seed and split. Their records cover people, companies, orders, tickets, claims and documents. Development and held-out scenario families and identifiers are separate; expected actions stay in the oracle collection, outside inference records. The fixture policy requires approval at or above 10,000 minor units; it is an example policy, not project 7's runtime configuration.
@@ -53,7 +55,7 @@ The generic trace projection uses `field.trace.v1`. Tremble compatibility: not y
 
 ## Repository and release controls
 
-All hooks run the corresponding fleet hook first. Identity checks require the personal noreply author and committer; only an actual merge may use GitHub’s exact web-flow committer, with the personal noreply author still required. Enable the account’s email privacy setting before web merges. Message checks reject attribution, assistant names and co-author trailers. Push checks inspect pushed ref names, annotated tag objects and every pushed commit, including intermediate snapshots, and run gitleaks, forbidden-path checks and the local confidential name checker. Missing policies and scanner failures return nonzero. Content scans match normalized token/phrase boundaries without fuzzy comparisons. Proposed-name screening is separate and returns REVIEW for fuzzy resemblance; REVIEW blocks clearance. Name checks emit only a decision and never disclose matching text. Current clearance accepts UTF-8 artifacts; binary publication needs a reviewed extension and fails closed today.
+All hooks run the corresponding fleet hook first. Identity checks require the personal noreply author and committer; only an actual merge may use GitHub’s exact web-flow committer, with the personal noreply author still required. Enable the account’s email privacy setting before web merges. Message checks reject attribution, assistant names and co-author trailers. Push checks inspect pushed ref names, annotated tag objects and every pushed commit, including intermediate snapshots, and run gitleaks, forbidden-path checks and the local confidential name checker. Missing policies and scanner failures return nonzero. Content scans match normalized token/phrase boundaries without fuzzy comparisons. Proposed-name screening is separate and returns REVIEW for fuzzy resemblance; REVIEW blocks clearance. Name checks emit only a decision and never disclose matching text. Binary files need a tracked `field.binaries.v1` manifest. Only licensed fonts with matching bytes and a passing name-table projection are admitted; other binary kinds still fail closed. See [ADR 008](docs/adr/008-licensed-font-projections.md).
 
 Workflows are JSON-formatted YAML so the policy checker can parse them strictly with the standard library. They use full Action commit pins, read-only default permissions, GitHub-hosted runners and no credential-bearing fork workflow. The three profiles have the same named checks. Python test matrices cover both supported interpreters. Release workflows independently derive the complete publication inventory from the repository and `release/`, validate the exact event tag and signed receipt, and use the public trust registry from protected `main`; the private list and signing key never enter CI.
 
@@ -72,3 +74,21 @@ Tests cover hook acceptance/rejection, old-commit contamination, bundle corrupti
 The first secret-test token was exempted by the scanner; the fixture now uses a reproducible high-entropy fake and verifies a nonzero exit. An npm lock update omitted native optional dependencies; regenerating the lock in an empty build directory restored a successful frozen install. Neither result is treated as a passing check until its failing case was rerun.
 
 Deployment templates in [templates/deploy](templates/deploy/README.md) remain drafts. Their fixture tests do not prove server syntax, Linux isolation, ext4 crash recovery, capacity or certificate renewal. Resource limits remain unrendered until measured by the owning project. The CI airgap and ingestion recording profiles belong to projects 2 and 3 and are rejected by the current verifier. Public naming clearance, signing-key provisioning, active GitHub rulesets, actual hosted CI, publication and server deployment remain later approved operations.
+
+To upgrade an existing kit installation, use
+`scripts/install-guardrails.sh --upgrade-from c8baa70 /path/to/consumer` from a
+clean, committed kit checkout. The previous commit must exist locally. The prior installer’s declared file list establishes ownership. Every
+existing installed file must belong to that installer and exactly match that commit; local modifications,
+missing old files, unknown versions and legacy hooks stop the entire preflight
+without replacing files. New kit files are installed only into absent paths.
+Each replacement prints its path, previous/current kit commits and before/after
+SHA-256 digests. The private list is never an installed file and is never printed
+or hashed. Ordinary installation still refuses differing files.
+
+After installation or upgrade, run `scripts/setup-guardrail-tools.sh` in the
+consumer repository with uv 0.9.26. It installs the pinned font tools into the
+ignored `.toolchain/guardrails` environment used by the hooks. Missing font tools
+fail closed when a font needs projection. CI provisions the same tool requirements
+for all three profiles, without adding a Python application lock to web-only repos.
+Consumers with existing workflows must also integrate the updated profile’s history
+job; the guardrail upgrade does not overwrite custom workflow files.

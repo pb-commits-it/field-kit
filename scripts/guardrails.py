@@ -4,15 +4,27 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(KIT / "python"))
-from fieldkit.name_check import DEFAULT_DENYLIST, check_bytes, check_text  # noqa: E402
+# Load only this installation's support files, without shadowing an application's package.
+support = types.ModuleType("_fieldkit_hook")
+support.__path__ = [str(KIT / "python/fieldkit")]
+sys.modules[support.__name__] = support
+from _fieldkit_hook.binaries import MANIFEST as BINARY_MANIFEST  # noqa: E402
+from _fieldkit_hook.binaries import (  # noqa: E402
+    BinaryFailure,
+    font_projection,
+    is_binary,
+    manifest_entries,
+)
+from _fieldkit_hook.name_check import DEFAULT_DENYLIST, check_bytes, check_text  # noqa: E402
 
 NAME = "pb-commits-it"
 EMAIL = "288492227+pb-commits-it@users.noreply.github.com"
@@ -136,6 +148,7 @@ def history(revisions: list[str], private: bool, denylist: Path) -> bool:
     if private and not check_text("", denylist):
         return False
     seen: set[bytes] = set()
+    bodies: dict[bytes, bytes] = {}
     for sha in sequence:
         fields = git("show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00%B", sha).split(b"\0", 4)
         parents = git("show", "-s", "--format=%P", sha).split()
@@ -153,22 +166,54 @@ def history(revisions: list[str], private: bool, denylist: Path) -> bool:
         diff = git("diff-tree", "--root", "--no-commit-id", "-p", "--no-ext-diff", sha)
         if not diff_ok(diff):
             return False
+        tree: dict[str, tuple[bytes, bytes, bytes]] = {}
         for entry in git("ls-tree", "-r", "-z", sha).split(b"\0"):
             if not entry:
                 continue
-            meta, path = entry.split(b"\t", 1)
+            meta, raw_path = entry.split(b"\t", 1)
             mode, kind, oid = meta.split()
-            if kind != b"blob" or mode == b"120000" or FORBIDDEN.search(path.decode()):
+            path = raw_path.decode("utf-8")
+            if kind != b"blob" or mode == b"120000" or FORBIDDEN.search(path):
                 return False
-            if private and not check_bytes(path, denylist):
+            if private and not check_text(path, denylist):
                 return False
-            if oid not in seen:
-                body = git("cat-file", "blob", oid.decode())
+            tree[path] = (mode, kind, oid)
+
+        def read_tree(
+            path: str, current_tree: dict[str, tuple[bytes, bytes, bytes]] = tree
+        ) -> bytes:
+            if path not in current_tree:
+                raise BinaryFailure(path, "missing file in the same tree")
+            oid = current_tree[path][2]
+            if oid not in bodies:
+                bodies[oid] = git("cat-file", "blob", oid.decode())
+            return bodies[oid]
+
+        entries = manifest_entries(
+            read_tree(BINARY_MANIFEST) if BINARY_MANIFEST in tree else None,
+            read_tree,
+            denylist if private else None,
+        )
+        projections = {}
+        for path, entry in entries.items():
+            projections[path] = font_projection(
+                path, read_tree(path), entry, denylist if private else None
+            )
+        for path, (_, _, oid) in tree.items():
+            body = read_tree(path)
+            if is_binary(path, body):
+                if path not in projections:
+                    raise BinaryFailure(
+                        path, "missing font manifest entry or unsupported binary kind"
+                    )
+                if not diff_ok(b"+" + projections[path].encode().replace(b"\n", b"\n+")):
+                    return False
+            elif oid not in seen:
                 if not diff_ok(b"+" + body.replace(b"\n", b"\n+")):
                     return False
                 if private and not check_bytes(body, denylist):
                     return False
-                seen.add(oid)
+            seen.add(oid)
     scanner = Path.cwd() / ".toolchain/bin/gitleaks"
     result = subprocess.run(
         [
@@ -232,6 +277,9 @@ def main() -> int:
             )
         print("PASS" if ok else "FAIL")
         return 0 if ok else 1
+    except BinaryFailure as error:
+        print(f"FAIL {json.dumps(error.path)}: {error.reason}")
+        return 1
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
         print("FAIL")
         return 1

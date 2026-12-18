@@ -1,4 +1,4 @@
-"""Strict recorded-run projection, integrity verification and static replay."""
+"""Strict recorded and example bundle projection, integrity verification and static replay."""
 
 from __future__ import annotations
 
@@ -29,6 +29,16 @@ def validate(value: Any, schema: str) -> None:
     if not validator.is_valid(value):
         raise InvalidArtifact("schema validation failed")
     reject_private(value)
+
+
+def validate_run(value: Any) -> None:
+    schemas = {
+        "field.recorded-run.v1": "recorded-run.v1.json",
+        "field.example-run.v1": "example-run.v1.json",
+    }
+    if not isinstance(value, dict) or value.get("schema") not in schemas:
+        raise InvalidArtifact("unknown run schema")
+    validate(value, schemas[value["schema"]])
 
 
 def recompute(raw: dict[str, Any]) -> dict[str, Any]:
@@ -100,7 +110,7 @@ def verify(manifest_path: Path, release_path: Path | None = None) -> VerifiedRun
     root = manifest_path.parent.resolve()
     manifest_bytes = manifest_path.read_bytes()
     manifest = read_json(manifest_bytes)
-    validate(manifest, "recorded-run.v1.json")
+    validate_run(manifest)
     release_path = release_path or root / "release.json"
     if release_path.is_symlink() or release_path.parent.resolve() != root:
         raise InvalidArtifact("invalid release location")
@@ -266,7 +276,7 @@ def write_bundle(
     if set(resolved) != set(payloads):
         raise InvalidArtifact("unreferenced input payload")
     final["files"] = sorted(entries, key=lambda entry: entry["path"])
-    validate(final, "recorded-run.v1.json")
+    validate_run(final)
     manifest_bytes = canonical(final)
     release = {
         "schema": "field.recorded-release.v1",

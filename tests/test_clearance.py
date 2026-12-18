@@ -231,3 +231,22 @@ def test_web_clearance_rejects_malformed_signed_document(release, kind):
         text=True,
     )
     assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+
+
+def test_clearance_accepts_an_alias_above_repository_root(release, tmp_path):
+    manifest, trusted = release
+    alias = tmp_path / "ancestor"
+    alias.symlink_to(manifest.parent.parent.parent, target_is_directory=True)
+    path = alias / manifest.parent.parent.name / "release/release.json"
+    verify_release(path, trusted, "v0.1.0")
+    result = subprocess.run(
+        [
+            "node",
+            str(Path(__file__).resolve().parents[1] / "scripts/verify-clearance.mjs"),
+            str(path),
+            str(trusted),
+            "v0.1.0",
+        ],
+        capture_output=True,
+    )
+    assert result.returncode == 0

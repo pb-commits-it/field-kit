@@ -159,8 +159,7 @@
         },
         "evidence_kind": {
           "enum": [
-            "captured",
-            "example"
+            "captured"
           ]
         },
         "runtime": {

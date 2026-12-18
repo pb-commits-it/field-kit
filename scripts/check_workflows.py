@@ -23,6 +23,7 @@ PIN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 
 
 def check(root: Path) -> bool:
+    root = root.resolve()
     paths = sorted((root / ".github/workflows").glob("*.y*ml"))
     if not paths:
         return False
@@ -31,7 +32,9 @@ def check(root: Path) -> bool:
 
     def inspect(path: Path, workflow: bool = True) -> None:
         absolute = path.absolute()
-        if any(part.is_symlink() for part in [absolute, *absolute.parents]):
+        if any(
+            part.is_symlink() for part in [absolute, *absolute.parents] if part.is_relative_to(root)
+        ):
             raise ValueError("symlink in workflow path")
         path = path.resolve()
         if not path.is_relative_to(root.resolve()) or path in active:

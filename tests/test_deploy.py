@@ -34,6 +34,9 @@ def fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
 import json,sys
 from pathlib import Path
 arguments=sys.argv[1:]
+if arguments==['-h']:
+ print('nginx version: fixture 1.24\\n  -e filename  error log')
+ sys.exit(0)
 config=Path(arguments[arguments.index('-c')+1])
 root=config.parent
 assert '-p' not in arguments and '-e' in arguments
@@ -163,3 +166,30 @@ def test_scratch_preserves_modules_order_and_replaces_existing_vhost(fixture, tm
     assert (
         scratch / "modules-enabled/example.conf"
     ).read_text() == "load_module modules/ngx_example.so;\n"
+
+
+def test_nginx_118_fixture_rejects_e_but_scratch_uses_supported_options(fixture, tmp_path):
+    source, candidate, binary = fixture
+    binary.write_text(
+        binary.read_text()
+        .replace(
+            "print('nginx version: fixture 1.24\\n  -e filename  error log')",
+            "print('nginx version: fixture 1.18')",
+        )
+        .replace("'-e' in arguments", "'-e' not in arguments")
+    )
+    assert invoke(source, candidate, tmp_path / "scratch-118", binary).returncode == 0
+
+
+def test_nginx_existing_field_include_can_use_os_ancestor_alias(fixture, tmp_path):
+    source, candidate, binary = fixture
+    alias = tmp_path / "ancestor"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    original = source / "conf.d/field.drbee.me.conf"
+    original.write_text("server { server_name old.example.invalid; }\n")
+    config = source / "nginx.conf"
+    config.write_text(config.read_text().replace(str(source), str(alias / source.name)))
+    scratch = tmp_path / "alias-scratch"
+    assert invoke(alias / source.name, candidate, scratch, binary).returncode == 0
+    assert (scratch / "conf.d/field.drbee.me.conf").read_text() == candidate.read_text()
+    assert "field-candidate.conf" not in (scratch / "nginx.conf").read_text()

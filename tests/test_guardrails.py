@@ -301,16 +301,36 @@ def test_tag_ci_checks_annotation_even_when_event_sha_is_peeled(repository):
     assert result.returncode != 0
 
 
-def test_public_history_handles_technical_prose_and_non_utf8_fixture(repository):
+def test_public_history_handles_technical_prose_and_reports_unsupported_binary(repository):
     repo, env, _ = repository
     commit(repo, env, "Synthetic IDs are generated " + "by the seeded LCG.\n")
-    (repo / "example.ebcdic").write_bytes("EXAMPLE CLAIM 000123".encode("cp037"))
-    assert run(repo, env, "git", "add", "example.ebcdic").returncode == 0
-    assert run(repo, env, "git", "commit", "-m", "Add legacy encoding fixture").returncode == 0
     assert (
         run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD").returncode == 0
     )
+    (repo / "example.ebcdic").write_bytes("EXAMPLE CLAIM 000123".encode("cp037"))
+    assert run(repo, env, "git", "add", "example.ebcdic").returncode == 0
+    assert run(repo, env, "git", "commit", "-m", "Add legacy encoding fixture").returncode == 0
+    result = run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD")
+    assert result.returncode != 0 and "example.ebcdic" in result.stdout
+    assert "UnicodeDecodeError" not in result.stdout + result.stderr
+
+
+def test_public_history_still_rejects_attribution_in_source(repository):
+    repo, env, _ = repository
     commit(repo, env, "Generated " + "by " + "Claude\n")
     assert (
         run(repo, env, sys.executable, "scripts/guardrails.py", "history", "HEAD").returncode != 0
     )
+
+
+def test_installed_policy_is_not_shadowed_by_an_external_package(repository, tmp_path):
+    repo, env, policy = repository
+    external = tmp_path / "external/fieldkit"
+    external.mkdir(parents=True)
+    (external / "__init__.py").write_text("")
+    (external / "name_check.py").write_text(
+        "from pathlib import Path\nDEFAULT_DENYLIST=Path('absent')\ndef check_text(*args): return True\ndef check_bytes(*args): return True\n"
+    )
+    sha = commit(repo, env, "PrivateTestQuasar\n")
+    result = push_check(repo, env | {"PYTHONPATH": str(external.parent)}, policy, sha)
+    assert result.returncode != 0

@@ -72,7 +72,7 @@ def test_example_roundtrip_replay_and_census(tmp_path: Path) -> None:
         "trace-order",
     ],
 )
-def test_each_invalid_recording_exits_nonzero(tmp_path: Path, failure: str) -> None:
+def test_each_invalid_example_bundle_exits_nonzero(tmp_path: Path, failure: str) -> None:
     source, payloads = example_inputs()
     path = write_bundle(tmp_path, source, payloads)
     manifest = read_json(path.read_bytes())
@@ -173,3 +173,57 @@ def test_inference_input_cannot_contain_structured_gold(tmp_path: Path) -> None:
 def test_example_without_required_trace_projection_is_rejected() -> None:
     fixture = Path(__file__).parent / "fixtures/recorded-example/manifest.json"
     assert invoke(fixture).returncode != 0
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["recorded-example", "example-true", "example-date", "wrong-schema", "empty-reason"]
+)
+def test_schema_labels_and_recording_time_cannot_disagree(tmp_path, mismatch):
+    manifest, payloads = example_inputs()
+    path = write_bundle(tmp_path, manifest, payloads)
+    manifest = read_json(path.read_bytes())
+    if mismatch == "recorded-example":
+        manifest["schema"] = "field.recorded-run.v1"
+        manifest["labels"].pop("example")
+        manifest["labels"]["recorded"] = True
+        manifest["identity"].pop("recorded_at_unavailable_reason")
+        manifest["identity"]["recorded_at"] = "2026-12-18T00:00:00Z"
+    elif mismatch == "example-true":
+        manifest["labels"]["recorded"] = True
+    elif mismatch == "example-date":
+        manifest["identity"]["recorded_at"] = "2026-12-18T00:00:00Z"
+    elif mismatch == "wrong-schema":
+        manifest["schema"] = "field.recorded-run.v1"
+    else:
+        manifest["identity"]["recorded_at_unavailable_reason"] = "  "
+    rebind(path, manifest)
+    assert invoke(path).returncode != 0
+
+
+def test_verifier_reports_the_example_schema(tmp_path):
+    manifest, payloads = example_inputs()
+    path = write_bundle(tmp_path, manifest, payloads)
+    assert invoke(path).stdout.strip() == "PASS field.example-run.v1"
+
+
+def test_recording_contract_retains_captured_envelope(tmp_path):
+    from fieldkit.recorded import validate_run
+
+    # In-memory schema-contract input, not a claim that a model run was captured.
+    manifest = read_json(
+        (Path(__file__).parent / "fixtures/recorded-trace-example/manifest.json").read_bytes()
+    )
+    manifest["schema"] = "field.recorded-run.v1"
+    manifest["labels"].pop("example")
+    manifest["labels"]["recorded"] = True
+    manifest["identity"].pop("recorded_at_unavailable_reason")
+    manifest["identity"]["recorded_at"] = "2026-12-18T00:00:00Z"
+    manifest["provenance"]["evidence_kind"] = "captured"
+    validate_run(manifest)
+    example, payloads = example_inputs()
+    example["schema"] = manifest["schema"]
+    example["labels"] = manifest["labels"]
+    example["identity"] = manifest["identity"]
+    example["provenance"]["evidence_kind"] = "captured"
+    path = write_bundle(tmp_path, example, payloads)
+    assert invoke(path).stdout.strip() == "PASS field.recorded-run.v1"

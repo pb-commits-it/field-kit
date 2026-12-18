@@ -12,6 +12,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from .binaries import MANIFEST as BINARY_MANIFEST
+from .binaries import BinaryFailure, font_projection, is_binary, manifest_entries
 from .common import InvalidArtifact, canonical, digest, read_json, safe_path
 from .name_check import DEFAULT_DENYLIST, POLICY_VERSION, check_bytes, check_candidate, check_text
 from .recorded import validate
@@ -93,10 +95,32 @@ def issue(
     if not check_text(release_id, denylist):
         raise InvalidArtifact("clearance failed")
     entries = inventory(root, paths)
+    tracked = set(
+        subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--cached", "-z"], check=True, capture_output=True
+        )
+        .stdout.decode()
+        .split("\0")
+    )
+
+    def read_tracked(name: str) -> bytes:
+        if name not in tracked:
+            raise BinaryFailure(name, "manifest and license files must be tracked")
+        return safe_path(root, name).read_bytes()
+
+    binary_entries = manifest_entries(
+        read_tracked(BINARY_MANIFEST) if BINARY_MANIFEST in paths else None, read_tracked, denylist
+    )
+    for name, entry in binary_entries.items():
+        font_projection(name, safe_path(root, name).read_bytes(), entry, denylist)
     for entry in entries:
-        if not check_text(entry["path"], denylist) or not check_bytes(
-            safe_path(root, entry["path"]).read_bytes(), denylist
-        ):
+        name = entry["path"]
+        body = safe_path(root, name).read_bytes()
+        if not check_text(name, denylist):
+            raise InvalidArtifact("clearance failed")
+        if is_binary(name, body):
+            font_projection(name, body, binary_entries.get(name), denylist)
+        elif not check_bytes(body, denylist):
             raise InvalidArtifact("clearance failed")
     key = serialization.load_pem_private_key(private_key.read_bytes(), password=None)
     if not isinstance(key, Ed25519PrivateKey):
@@ -162,7 +186,11 @@ def verify_receipt(
 def verify_release(manifest_path: Path, trusted_keys_path: Path, tag: str) -> None:
     """Tag CI binds both the signed clearance and exact publication inventory."""
     root = repository_root(manifest_path.parent)
-    if manifest_path.absolute() != root / MANIFEST:
+    if (
+        manifest_path.name != "release.json"
+        or manifest_path.parent.name != "release"
+        or manifest_path.parent.parent.resolve() != root
+    ):
         raise InvalidArtifact("release manifest must use the fixed repository path")
     manifest = read_json(safe_path(root, MANIFEST).read_bytes())
     validate(manifest, "release.v1.json")

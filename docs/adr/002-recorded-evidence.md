@@ -1,6 +1,6 @@
 # Recorded evidence and trace projection
 
-The kit implements the common field.recorded-run.v1 envelope and the llm.chat.v1 profile. The CI and ingestion profiles are reserved for their respective project implementations; the current validator rejects them. Examples are explicitly marked as examples and contain no measured model results.
+The kit implements the common field.recorded-run.v1 envelope and the llm.chat.v1 profile. The CI and ingestion profiles are reserved for their respective project implementations; the current validator rejects them. Examples use the separate field.example-run.v1 schema, with recorded false and no recording date, and contain no measured model results. ADR 007 records the owner-directed narrowing.
 
 The writer produces content-addressed payloads and a separate release binding. Verification checks strict schemas, the transitive reference graph, payload bytes and lengths, root and inventory binding, private-field exclusions, a complete case census and recomputed aggregates. Consumers can read only verified, listed payloads. Hash integrity does not authenticate the publisher; the signed release clearance supplies that separate trust boundary.
 

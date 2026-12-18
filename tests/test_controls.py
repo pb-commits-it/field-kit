@@ -298,3 +298,13 @@ def test_ruleset_readback_accepts_defaults_but_not_policy_drift(mock_api, scenar
         env=env | {"MOCK_SCENARIO": scenario},
     )
     assert (result.returncode == 0) == passes
+
+
+def test_workflow_policy_accepts_an_alias_above_repository_root(tmp_path):
+    actual = tmp_path / "actual"
+    folder = actual / "repo/.github/workflows"
+    folder.mkdir(parents=True)
+    (folder / "ci.yml").write_bytes((ROOT / "templates/ci/python.yml").read_bytes())
+    alias = tmp_path / "ancestor"
+    alias.symlink_to(actual, target_is_directory=True)
+    assert command("check_workflows.py", str(alias / "repo")).returncode == 0

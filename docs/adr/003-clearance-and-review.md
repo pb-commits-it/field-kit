@@ -2,7 +2,7 @@
 
 Local name clearance signs the exact public candidate, policy version, public artifact-set digest and pass decision with Ed25519. The private signing key and denylist stay outside the repository. The receipt excludes itself from that set; the release manifest binds both the receipt and each publication artifact. A copied pass field cannot authenticate a release.
 
-Tag CI obtains the public trust registry from protected main, not from the candidate tag. The initial registry is empty, so release validation fails until the owner provisions an approved public key through the protected review path. CI never receives the private denylist or signing key. Current local scanning accepts UTF-8 publication artifacts; binary assets need a separately reviewed projection/clearance extension and fail closed today.
+Tag CI obtains the public trust registry from protected main, not from the candidate tag. The initial registry is empty, so release validation fails until the owner provisions an approved public key through the protected review path. CI never receives the private denylist or signing key. Local scanning accepts UTF-8 artifacts and manifest-bound licensed fonts under ADR 008; other binary kinds fail closed.
 
 The fixed commit-status context is review/cross-family. The local status tool selects pb-commits-it explicitly, reads the current pull request head, and posts success only for a PASS review of that exact commit from the required family/model. A new head therefore needs a new review. It refuses CI execution. The API is tested with a recorded mock only.
 
@@ -17,8 +17,8 @@ avoid self-hash cycles; the manifest separately hashes the signed receipt. Both
 Python and Node reject any omitted, added, modified or symlinked publication file.
 Ignored build caches are not publication artifacts. Stage generated downloads,
 screenshots and other public outputs before issuing clearance, or put them under
-`release/`; publish only this inventoried set. Binary files continue to fail closed
-until a separately reviewed text-projection contract exists.
+`release/`; publish only this inventoried set. Only manifest-bound fonts have a reviewed binary projection (ADR 008); other
+binary kinds continue to fail closed.
 
 The receipt signs `release_id` (the exact version tag), candidate, policy v3 and
 inventory digest. Tag validation requires the actual event tag as an independent

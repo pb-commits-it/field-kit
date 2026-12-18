@@ -1,4 +1,4 @@
-"""Example-only recording inputs. These are not measured model results."""
+"""Example-only bundle inputs. These are not measured model results."""
 
 from __future__ import annotations
 
@@ -109,16 +109,23 @@ def example_inputs() -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         "score": {"body": canonical(raw), "mime": "application/json", "role": "scoring"},
     }
     manifest = {
-        "schema": "field.recorded-run.v1",
+        "schema": "field.example-run.v1",
         "identity": {
             "run_id": "example-run",
             "engagement": "support-distributor-demo",
             "project": "durable-approval-gate",
             "scenario": "example-boundary",
-            "recorded_at": "2026-12-17T00:00:00Z",
+            "recorded_at": None,
+            "recorded_at_unavailable_reason": "No run was captured; this is an illustrative example",
             "profile": "llm.chat.v1",
         },
-        "labels": {"recorded": True, "synthetic": True, "fictional_client": True, "kind": "model"},
+        "labels": {
+            "recorded": False,
+            "example": True,
+            "synthetic": True,
+            "fictional_client": True,
+            "kind": "model",
+        },
         "provenance": {
             "source_commit": "0" * 40,
             "build_commit": "0" * 40,

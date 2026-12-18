@@ -1,56 +1,149 @@
-"""Install the same hook sources without changing global Git or existing legacy hooks."""
+"""Install or explicitly upgrade byte-identified kit files; preserve all unrelated hooks."""
 
-import shutil
+from __future__ import annotations
+
+import argparse
+import ast
+import hashlib
+import json
+import re
 import subprocess
-import sys
 from pathlib import Path
+
+PATHS = [
+    ".githooks/pre-commit",
+    ".githooks/commit-msg",
+    ".githooks/pre-push",
+    "scripts/guardrails.py",
+    "python/fieldkit/name_check.py",
+    "python/fieldkit/binaries.py",
+    "scripts/setup-guardrail-tools.sh",
+    "toolchain/font-requirements.txt",
+    "python/fieldkit/schemas/binaries.v1.json",
+]
+
+
+def git(root: Path, *args: str, optional: bool = False) -> bytes | None:
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    if result.returncode:
+        if optional:
+            return None
+        raise ValueError("kit commit or repository is unavailable")
+    return result.stdout
+
+
+def install(source: Path, target: Path, previous: str | None) -> None:
+    root_output = git(target, "rev-parse", "--show-toplevel")
+    assert root_output is not None
+    target = Path(root_output.decode().strip()).resolve()
+    current = git(target, "config", "--get", "core.hooksPath", optional=True)
+    hook_path = current.decode().strip() if current else None
+    if hook_path not in (None, ".githooks", str(Path.home() / ".config/git/hooks-fleet")):
+        raise ValueError("core.hooksPath: existing hook path needs explicit integration")
+    if hook_path is None:
+        default_output = git(target, "rev-parse", "--git-path", "hooks")
+        assert default_output is not None
+        default = Path(default_output.decode().strip())
+        if not default.is_absolute():
+            default = target / default
+        for name in ["pre-commit", "commit-msg", "pre-push"]:
+            if (default / name).exists():
+                raise ValueError(f".git/hooks/{name}: legacy hook needs explicit integration")
+    prior = None
+    previous_owned: set[str] = set()
+    current_sha = None
+    if previous is not None:
+        if not re.fullmatch(r"[0-9a-f]{7,40}", previous):
+            raise ValueError("--upgrade-from: require a locally available kit commit SHA")
+        prior_bytes = git(source, "rev-parse", "--verify", previous + "^{commit}")
+        current_bytes = git(source, "rev-parse", "--verify", "HEAD^{commit}")
+        assert prior_bytes is not None and current_bytes is not None
+        prior, current_sha = prior_bytes.decode().strip(), current_bytes.decode().strip()
+        installer_source = git(source, "show", f"{prior}:scripts/install_guardrails.py")
+        assert installer_source is not None
+        declarations = []
+        for node in ast.walk(ast.parse(installer_source)):
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id in {"paths", "PATHS"}
+                for target in node.targets
+            ):
+                declarations.append(ast.literal_eval(node.value))
+        if (
+            len(declarations) != 1
+            or not isinstance(declarations[0], list)
+            or any(not isinstance(path, str) for path in declarations[0])
+        ):
+            raise ValueError("previous installer ownership cannot be established")
+        previous_owned = set(declarations[0])
+    replacements: list[tuple[str, bytes, bytes | None]] = []
+    for relative in PATHS:
+        old, new = source / relative, target / relative
+        if any(part.is_symlink() for part in [new, *new.parents] if part.is_relative_to(target)):
+            raise ValueError(f"{relative}: symlink requires explicit integration")
+        content = old.read_bytes()
+        before = new.read_bytes() if new.exists() else None
+        if prior is not None:
+            if git(source, "show", f"{current_sha}:{relative}", optional=True) != content:
+                raise ValueError(f"{relative}: source must match the current committed kit")
+            previous_content = git(source, "show", f"{prior}:{relative}", optional=True)
+            if before is not None and (
+                relative not in previous_owned
+                or previous_content is None
+                or before != previous_content
+            ):
+                raise ValueError(
+                    f"{relative}: installed bytes do not match the previous kit commit"
+                )
+            if before is None and relative in previous_owned:
+                raise ValueError(f"{relative}: previous installed file is missing")
+        elif before is not None and before != content:
+            raise ValueError(
+                f"{relative}: existing file differs; explicit upgrade or integration required"
+            )
+        replacements.append((relative, content, before))
+    # Preflight every file before writing any of them.
+    for relative, content, before in replacements:
+        path = target / relative
+        if before != content:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            if prior is not None:
+                print(
+                    json.dumps(
+                        {
+                            "file": relative,
+                            "from_commit": prior,
+                            "to_commit": current_sha,
+                            "before_sha256": hashlib.sha256(before).hexdigest()
+                            if before is not None
+                            else None,
+                            "after_sha256": hashlib.sha256(content).hexdigest(),
+                            "operation": "replace" if before is not None else "install",
+                        }
+                    )
+                )
+        if relative.startswith(".githooks/") or relative.endswith(".sh"):
+            path.chmod(path.stat().st_mode | 0o111)
+    for key, value in [
+        ("user.name", "pb-commits-it"),
+        ("user.email", "288492227+pb-commits-it@users.noreply.github.com"),
+        ("core.hooksPath", ".githooks"),
+    ]:
+        git(target, "config", "--local", key, value)
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", type=Path)
+    parser.add_argument("target", nargs="?", type=Path, default=Path("."))
+    parser.add_argument("--upgrade-from")
+    args = parser.parse_args()
     try:
-        source, target = (Path(p).resolve() for p in sys.argv[1:])
-        paths = [
-            ".githooks/pre-commit",
-            ".githooks/commit-msg",
-            ".githooks/pre-push",
-            "scripts/guardrails.py",
-            "python/fieldkit/name_check.py",
-        ]
-        current = subprocess.run(
-            ["git", "-C", str(target), "config", "--local", "--get", "core.hooksPath"],
-            capture_output=True,
-            text=True,
-        )
-        if current.returncode == 0 and current.stdout.strip() not in (
-            ".githooks",
-            str(Path.home() / ".config/git/hooks-fleet"),
-        ):
-            raise ValueError("existing hook path needs explicit integration")
-        for relative in paths:
-            old, new = source / relative, target / relative
-            if new.exists() and new.read_bytes() != old.read_bytes():
-                raise ValueError("existing file differs")
-        for relative in paths:
-            old, new = source / relative, target / relative
-            if old != new and not new.exists():
-                new.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(old, new)
-            if relative.startswith(".githooks/"):
-                new.chmod(new.stat().st_mode | 0o111)
-        for key, value in [
-            ("user.name", "pb-commits-it"),
-            ("user.email", "288492227+pb-commits-it@users.noreply.github.com"),
-            ("core.hooksPath", ".githooks"),
-        ]:
-            subprocess.run(
-                ["git", "-C", str(target), "config", "--local", key, value],
-                check=True,
-                capture_output=True,
-            )
+        install(args.source.resolve(), args.target.resolve(), args.upgrade_from)
         print("PASS")
         return 0
-    except (OSError, ValueError, subprocess.SubprocessError):
-        print("FAIL")
+    except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as error:
+        print(f"FAIL: {error}" if isinstance(error, ValueError) else "FAIL")
         return 1
 
 
