@@ -66,3 +66,10 @@ export function references(value: unknown): Set<string> {
   }
   return result;
 }
+export function rejectOracle(value: unknown): void {
+  if (Array.isArray(value)) value.forEach(rejectOracle);
+  else if (value && typeof value === "object") Object.entries(value).forEach(([key, child]) => {
+    if (["gold", "oracle", "expectedstate", "expectedaction", "allowedaction", "answerkey"].includes(key.toLowerCase().replace(/[^a-z]/g, ""))) throw new Error("Scoring answer in inference input");
+    rejectOracle(child);
+  });
+}

@@ -106,3 +106,22 @@ def references(value: Any) -> set[str]:
         for child in value:
             result.update(references(child))
     return result
+
+
+def reject_oracle(value: Any) -> None:
+    """Keep structured scoring answers outside model-visible input."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if re.sub(r"[^a-z]", "", str(key).casefold()) in {
+                "gold",
+                "oracle",
+                "expectedstate",
+                "expectedaction",
+                "allowedaction",
+                "answerkey",
+            }:
+                raise InvalidArtifact("scoring answer in inference input")
+            reject_oracle(child)
+    elif isinstance(value, list):
+        for child in value:
+            reject_oracle(child)

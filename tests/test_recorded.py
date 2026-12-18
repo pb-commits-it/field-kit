@@ -161,3 +161,15 @@ def test_writer_refuses_existing_bundle(tmp_path: Path) -> None:
     with pytest.raises(InvalidArtifact):
         write_bundle(tmp_path, manifest, payloads)
     assert path.read_bytes() == before
+
+
+def test_inference_input_cannot_contain_structured_gold(tmp_path: Path) -> None:
+    manifest, payloads = example_inputs()
+    payloads["ticket"]["body"] = canonical({"synthetic": True, "answer_key": "credit"})
+    with pytest.raises(InvalidArtifact):
+        write_bundle(tmp_path, manifest, payloads)
+
+
+def test_example_without_required_trace_projection_is_rejected() -> None:
+    fixture = Path(__file__).parent / "fixtures/recorded-example/manifest.json"
+    assert invoke(fixture).returncode != 0

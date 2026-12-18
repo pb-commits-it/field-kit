@@ -3,7 +3,7 @@ import { basename, dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { canonical, digest, parseJson, references, rejectPrivate, safePath, type JsonObject } from "./common.js";
+import { canonical, digest, parseJson, references, rejectOracle, rejectPrivate, safePath, type JsonObject } from "./common.js";
 
 const local = fileURLToPath(new URL("./schemas/", import.meta.url));
 const schemas = existsSync(local) ? local : fileURLToPath(new URL("../../../python/fieldkit/schemas/", import.meta.url));
@@ -75,6 +75,14 @@ export function verify(manifestPath: string, releasePath = resolve(dirname(manif
   const body = { ...manifest }; delete body.files;
   references(body).forEach(visit);
   if (visited.size !== contents.size) throw new Error("Unreachable file");
+  const pending = [...references(manifest.payload.input)], inspected = new Set<string>();
+  while (pending.length) {
+    const name = pending.pop()!;
+    if (inspected.has(name)) continue;
+    inspected.add(name);
+    if (manifest.files.find((entry: JsonObject) => entry.path === name).mime === "application/json") rejectOracle(parseJson(contents.get(name)!));
+    pending.push(...graph.get(name)!);
+  }
   const raw = parseJson(contents.get(manifest.evaluation.raw.file)!);
   const trace = parseJson(contents.get(manifest.payload.trace.projection.data.file)!);
   validate(trace, "trace.v1.json");

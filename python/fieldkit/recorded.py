@@ -15,6 +15,7 @@ from .common import (
     digest,
     read_json,
     references,
+    reject_oracle,
     reject_private,
     safe_path,
 )
@@ -171,6 +172,16 @@ def verify(manifest_path: Path, release_path: Path | None = None) -> VerifiedRun
     if declared != [(case["id"], case["split"]) for case in manifest["evaluation"]["cases"]]:
         raise InvalidArtifact("declared cases mismatch")
     payload = manifest["payload"]
+    input_files = list(references(payload["input"]))
+    inspected: set[str] = set()
+    while input_files:
+        name = input_files.pop()
+        if name in inspected:
+            continue
+        inspected.add(name)
+        if records[name]["mime"] == "application/json":
+            reject_oracle(read_json(contents[name]))
+        input_files.extend(graph[name])
     trace = read_json(contents[payload["trace"]["projection"]["data"]["file"]])
     validate(trace, "trace.v1.json")
     if trace["events"] != payload["trace"]["events"]:

@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from .common import InvalidArtifact, canonical, digest, read_json, safe_path
 from .name_check import DEFAULT_DENYLIST, POLICY_VERSION, check_bytes, check_text
+from .recorded import validate
 
 SCHEMA = "field.clearance.v1"
 
@@ -68,6 +69,7 @@ def verify_receipt(
     paths: list[str],
     trusted_keys: dict[str, str],
 ) -> None:
+    validate(receipt, "clearance.v1.json")
     required = {
         "schema",
         "candidate",
@@ -104,6 +106,7 @@ def verify_release(manifest_path: Path, trusted_keys_path: Path) -> None:
     """Tag CI binds both the signed clearance and exact publication inventory."""
     root = manifest_path.parent
     manifest = read_json(manifest_path.read_bytes())
+    validate(manifest, "release.v1.json")
     required = {"schema", "candidate", "artifacts", "clearance"}
     if (
         not isinstance(manifest, dict)

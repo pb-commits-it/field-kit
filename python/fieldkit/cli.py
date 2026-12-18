@@ -6,8 +6,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from .clearance import verify_release
-from .common import InvalidArtifact
+from .clearance import issue, verify_release
+from .common import InvalidArtifact, canonical
 from .name_check import DEFAULT_DENYLIST, check_text
 from .recorded import verify
 
@@ -23,6 +23,14 @@ def main(argv: list[str] | None = None) -> int:
     release = clearance.add_parser("verify")
     release.add_argument("manifest", type=Path)
     release.add_argument("--trusted-keys", type=Path, required=True)
+    issuer = clearance.add_parser("issue")
+    issuer.add_argument("--candidate", required=True)
+    issuer.add_argument("--root", type=Path, required=True)
+    issuer.add_argument("--artifact", action="append", required=True)
+    issuer.add_argument("--key", type=Path, required=True)
+    issuer.add_argument("--key-id", required=True)
+    issuer.add_argument("--denylist", type=Path, default=DEFAULT_DENYLIST)
+    issuer.add_argument("--out", type=Path, required=True)
     name = commands.add_parser("name-check")
     name.add_argument("--denylist", type=Path, default=DEFAULT_DENYLIST)
     args = parser.parse_args(argv)
@@ -30,7 +38,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "recorded":
             verify(args.manifest, args.release)
         elif args.command == "clearance":
-            verify_release(args.manifest, args.trusted_keys)
+            if args.operation == "verify":
+                verify_release(args.manifest, args.trusted_keys)
+            else:
+                if args.out.resolve() in [(args.root / name).resolve() for name in args.artifact]:
+                    raise InvalidArtifact("receipt cannot clear itself")
+                receipt = issue(
+                    args.candidate, args.root, args.artifact, args.key, args.key_id, args.denylist
+                )
+                with args.out.open("xb") as stream:
+                    stream.write(canonical(receipt))
         elif not check_text(sys.stdin.read(), args.denylist):
             raise InvalidArtifact("name check failed")
         print("PASS")

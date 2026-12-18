@@ -1,9 +1,70 @@
 # Field kit
 
-Shared evidence formats, synthetic data and repository controls for fictional client engagements. Every example is a demo using synthetic data.
+Field kit gives fictional client engagements the same repository controls, synthetic fixtures and evidence format. A project can generate a repeatable case bank, package an example or captured run, verify the published bytes and scores, and show the appropriate demo label. The kit starts no server and makes no model calls.
 
-This repository is being built locally. The first implemented unit installs fleet-chained hooks and personal commit identity, checks every pushed commit for identity and secrets, and fails closed on a confidential external name policy. Deployment and publication remain separate decisions.
+Every client and fixture here is a **Demo · fictional client** using **Synthetic data**. The recording fixtures are examples, not measured model results. Visitor text has a separate temporary-processing label.
 
-Run the current Python checks with `uv sync --locked`, then `uv run --locked pytest`, `uv run --locked ruff check .` and `uv run --locked mypy`. Install the hooks in a consuming repository with `scripts/install-guardrails.sh /path/to/repository`. The installer refuses conflicting files and never changes global Git settings.
+```mermaid
+flowchart LR
+  Seed[Public seed] --> Data[Synthetic records and separate oracles]
+  Data --> Writer[Recording writer]
+  Evidence[Approved source bytes] --> Writer
+  Writer --> Bundle[Manifest and content-addressed payloads]
+  Bundle --> Verify[Schema, digest graph and score verification]
+  Verify --> Replay[Read-only replay and labels]
+  Bundle --> Clearance[Local signed clearance]
+  Clearance --> Tag[Release-tag validation]
+```
 
-The complete adoption guide, evidence-format documentation and deployment drafts follow in subsequent local units.
+## Adopt the kit
+
+The supported Python range is `>=3.12,<3.14`. Primary development uses the pinned 3.12.12 standalone build; compatibility tests also run on 3.13.11. Node 24.8.0 and npm 11.6.0 are build tools. Install uv 0.9.26 and the pinned Node/npm versions, then run:
+
+```sh
+scripts/setup.sh fullstack
+scripts/verify.sh
+```
+
+Setup obtains the digest-pinned Python build in `.toolchain/`, installs Python dependencies with `uv sync --locked`, installs web dependencies with `npm ci --ignore-scripts`, checks the loaded SQLite contract and installs the local hooks. Nothing changes global Git identity or toolchain settings. Build outputs are ignored.
+
+A consuming repository installs the Python wheel or TypeScript package from a pinned kit release/commit and locks that dependency. Until publication is approved, use local built artifacts. The Python wheel is under `dist/`; the TypeScript build and declarations are in the same directory, with package entry points declared in `package.json`.
+
+```sh
+/path/to/field-kit/scripts/install-guardrails.sh /path/to/project
+python3 /path/to/field-kit/scripts/scaffold_ci.py python /path/to/project
+# Choose python, web-static or fullstack for the code the project actually uses.
+```
+
+The project supplies its own dependency manifests and lockfiles first. Scaffolding copies only the chosen workflow/toolchain profile and refuses conflicting files or irrelevant ecosystem lockfiles. Python projects must include the kit CLI and their lint/type/test tools in their locked dependencies. Web projects define `lint`, `typecheck`, `test` and `build` npm scripts. Hooks use the system Python standard library; that does not add a Python application environment to a web-only project.
+
+## Work with evidence
+
+```sh
+uv run --locked field-kit recorded verify tests/fixtures/recorded-trace-example/manifest.json
+```
+
+Python exports `fieldkit.recorded.write_bundle`, `verify` and the returned replay reader. TypeScript exports `writeBundle`, `verify` and `VerifiedRun`. Both use the schemas under `python/fieldkit/schemas/`. Nanosecond timestamps remain decimal strings. Unavailable metrics retain null values and reasons. Per-case scoring evidence accounts for failures and missing attempts; published totals are recomputed locally. The verifier does not recreate historical inference or independently adjudicate scoring annotations.
+
+`fieldkit.synthetic.generate(seed, split)` and the TypeScript `generate` function produce byte-identical data for the same public seed and split. Their records cover people, companies, orders, tickets, claims and documents. Development and held-out scenario families and identifiers are separate; expected actions stay in the oracle collection, outside inference records. The fixture policy requires approval at or above 10,000 minor units; it is an example policy, not project 7's runtime configuration.
+
+Import `@field-kit/core/demo-label` and call `registerDemoLabel()` to register `<field-demo-label>`. Set `kind` to synthetic, visitor, model, ci or ingestion. Recording labels require an explicit evidence decision; example inputs use `example`. The component contains functional text only, with no visual design system.
+
+The generic trace projection uses `field.trace.v1`. Tremble compatibility: not yet validated. No Tremble schema exists yet to validate against. The trace projection is versioned so that an adapter can be added when one does. Its trigger and deadline are in [ADR 002](docs/adr/002-recorded-evidence.md).
+
+## Repository and release controls
+
+All hooks run the corresponding fleet hook first. Identity checks require the personal noreply author and committer. Message checks reject attribution, assistant names and co-author trailers. Push checks inspect every pushed commit, including intermediate snapshots, and run gitleaks, forbidden-path checks and the local confidential name checker. Missing policies and scanner failures return nonzero. Name checks emit only a decision and never disclose matching text. Current clearance accepts UTF-8 artifacts; binary publication needs a reviewed extension and fails closed today.
+
+Workflows are JSON-formatted YAML so the policy checker can parse them strictly with the standard library. They use full Action commit pins, read-only default permissions, GitHub-hosted runners and no credential-bearing fork workflow. The three profiles have the same named checks. Python test matrices cover both supported interpreters. Release workflows validate a signed clearance receipt against the public trust registry from protected `main`; the private list and signing key never enter CI.
+
+`templates/rulesets/` contains unapplied rulesets. `scripts/apply-rulesets.sh pb-commits-it/<repo>` is a human-authorized later operation: it applies and reads back both rulesets. Do not run it as part of setup. The release tags start locked, including creation; a later approved release window must explicitly authorize tag creation. The initial public trust registry is empty, so tag clearance fails until an approved public key is provisioned.
+
+`scripts/post-review-status.sh pb-commits-it/<repo> <pr-number> <review.json>` is also a later local operation, never a CI step. It selects the named account, checks the current head SHA, and posts the fixed `review/cross-family` status only for the matching review. The required receipt shape and trust boundaries are in [ADR 003](docs/adr/003-clearance-and-review.md). These tools have only been exercised against a mock API; no GitHub enforcement is claimed.
+
+## Evidence and limits
+
+Tests cover hook acceptance/rejection, old-commit contamination, bundle corruption and missing references, release signatures and stale receipts, workflow policy failures, explicit-account API requests, synthetic determinism, web-component behavior and scratch nginx configuration handling. `scripts/verify.sh` runs lint, types, tests, builds and the actual recording verifier, stopping on any failed command. It is also the local factory verification entrypoint.
+
+The first secret-test token was exempted by the scanner; the fixture now uses a reproducible high-entropy fake and verifies a nonzero exit. An npm lock update omitted native optional dependencies; regenerating the lock in an empty build directory restored a successful frozen install. Neither result is treated as a passing check until its failing case was rerun.
+
+Deployment templates in [templates/deploy](templates/deploy/README.md) remain drafts. Their fixture tests do not prove server syntax, Linux isolation, ext4 crash recovery, capacity or certificate renewal. Resource limits remain unrendered until measured by the owning project. The CI airgap and ingestion recording profiles belong to projects 2 and 3 and are rejected by the current verifier. Public naming clearance, signing-key provisioning, active GitHub rulesets, actual hosted CI, publication and server deployment remain later approved operations.
