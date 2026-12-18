@@ -1,14 +1,26 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_controls() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "github_controls", ROOT / "scripts/github_controls.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def command(
@@ -347,6 +359,213 @@ def test_review_policy_is_local_and_fails_before_api_calls(mock_api, failure):
         policy.write_text(json.dumps(document))
     result = command(
         "github_controls.py", "review", "pb-commits-it/example", "7", str(review), env=env
+    )
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert not (review.parent / "calls.jsonl").exists()
+
+
+def _write_v2_policy(env: dict[str, str], reviewers: list[dict[str, object]]) -> Path:
+    policy = Path(env["HOME"]) / ".config/field-deployment/review-policy.json"
+    policy.write_text(json.dumps({"version": 2, "reviewers": reviewers}))
+    return policy
+
+
+def test_review_policy_v2_distinct_family_passes(mock_api: tuple[dict[str, str], Path]) -> None:
+    env, review = mock_api
+    _write_v2_policy(
+        env,
+        [
+            {"family": "family-b", "model": "model-x"},
+            {"family": "family-c", "model": "model-y"},
+            {"family": "family-c", "model": "model-z"},
+        ],
+    )
+    for builder_family, reviewer_family, reviewer_model in [
+        ("family-a", "family-b", "model-x"),
+        ("family-b", "family-c", "model-y"),
+        ("family-b", "family-c", "model-z"),
+        ("family-c", "family-b", "model-x"),
+    ]:
+        for name in ["calls.jsonl", "status.json"]:
+            (review.parent / name).unlink(missing_ok=True)
+        review.write_text(
+            json.dumps(
+                {
+                    "schema": "field.review.v1",
+                    "reviewed_sha": "a" * 40,
+                    "builder_family": builder_family,
+                    "reviewer_family": reviewer_family,
+                    "reviewer_model": reviewer_model,
+                    "verdict": "PASS",
+                }
+            )
+        )
+        result = command(
+            "github_controls.py", "review", "pb-commits-it/example", "7", str(review), env=env
+        )
+        assert result.returncode == 0 and result.stdout.strip() == "PASS"
+        status = json.loads((review.parent / "status.json").read_text())
+        assert status["context"] == "review/independent"
+        assert status["state"] == "success"
+
+
+@pytest.mark.parametrize(
+    "builder_family",
+    ["family-b", "FAMILY-B", " family-b ", "family-b\u200b", "f\u0430mily-b"],
+)
+def test_review_policy_v2_same_family_fails(
+    mock_api: tuple[dict[str, str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    builder_family: str,
+) -> None:
+    env, review = mock_api
+    policy_path = _write_v2_policy(
+        env,
+        [
+            {"family": "family-b", "model": "model-x"},
+            {"family": "family-c", "model": "model-y"},
+        ],
+    )
+    controls = load_controls()
+    monkeypatch.setenv("HOME", env["HOME"])
+    assert controls.review_policy() == frozenset({("family-b", "model-x"), ("family-c", "model-y")})
+    assert policy_path.exists()
+    document = json.loads(review.read_text())
+    document["builder_family"] = builder_family
+    document["reviewer_family"] = "family-b"
+    document["reviewer_model"] = "model-x"
+    review.write_text(json.dumps(document))
+    with pytest.raises(ValueError, match="^review does not meet local policy$"):
+        controls.review_status("pb-commits-it/example", 7, review)
+    result = command(
+        "github_controls.py", "review", "pb-commits-it/example", "7", str(review), env=env
+    )
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert not (review.parent / "calls.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    "reviewer_family,reviewer_model",
+    [
+        ("family-b", "model-unlisted"),
+        ("family-b", "model-y"),
+        ("family-d", "model-x"),
+        ("FAMILY-B", "model-x"),
+    ],
+)
+def test_review_policy_v2_unlisted_model_fails(
+    mock_api: tuple[dict[str, str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    reviewer_family: str,
+    reviewer_model: str,
+) -> None:
+    env, review = mock_api
+    _write_v2_policy(
+        env,
+        [
+            {"family": "family-b", "model": "model-x"},
+            {"family": "family-c", "model": "model-y"},
+        ],
+    )
+    controls = load_controls()
+    monkeypatch.setenv("HOME", env["HOME"])
+    assert controls.review_policy() == frozenset({("family-b", "model-x"), ("family-c", "model-y")})
+    document = json.loads(review.read_text())
+    document["builder_family"] = "family-a"
+    document["reviewer_family"] = reviewer_family
+    document["reviewer_model"] = reviewer_model
+    review.write_text(json.dumps(document))
+    with pytest.raises(ValueError, match="^review does not meet local policy$"):
+        controls.review_status("pb-commits-it/example", 7, review)
+    result = command(
+        "github_controls.py", "review", "pb-commits-it/example", "7", str(review), env=env
+    )
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert not (review.parent / "calls.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    "raw_policy",
+    [
+        '{"version":2,"reviewers":[]}',
+        '{"version":2,"reviewers":[{"family":"family-b","model":"model-x"}],"extra":1}',
+        '{"version":2,"reviewers":[{"family":"family-b","model":"model-x","extra":1}]}',
+        '{"version":2,"reviewers":[{"family":"family-b"}]}',
+        '{"version":2,"reviewers":[{"family":"family-b","model":"model-x"},{"family":"family-b","model":"model-x"}]}',
+        '{"version":2,"reviewers":[{"family":"family-b","model":"model-x"},{"family":"FAMILY-B","model":"model-x"}]}',
+        '{"version":2,"reviewers":[{"family":"family-b","model":"model-x"},{"family":"FAMILY-B","model":"model-y"}]}',
+        '{"version":2,"reviewers":[{"family":"family-b","family":"family-c","model":"model-x"}]}',
+        '{"version":2,"version":2,"reviewers":[{"family":"family-b","model":"model-x"}]}',
+        '{"version":1,"reviewers":[{"family":"family-b","model":"model-x"}]}',
+        '{"version":3,"reviewers":[{"family":"family-b","model":"model-x"}]}',
+        '{"version":true,"reviewers":[{"family":"family-b","model":"model-x"}]}',
+        '{"version":2.0,"reviewers":[{"family":"family-b","model":"model-x"}]}',
+        '{"version":"2","reviewers":[{"family":"family-b","model":"model-x"}]}',
+        '{"version":2,"reviewers":[{"family":"family-b","model":"model-x"}],"reviewer_family":"family-b","reviewer_model":"model-x"}',
+        '{"version":2,"reviewers":[{"family":"   ","model":"model-x"}]}',
+        '{"version":2,"reviewers":[{"family":"family-b","model":" model-x"}]}',
+        '{"version":2,"reviewers":[{"family":"family-b","model":"model-x\\n"}]}',
+        '{"version":2,"reviewers":[{"family":"family-b\\u200b","model":"model-x"}]}',
+        '{"version":2,"reviewers":[{"family":"f\\u0430mily-b","model":"model-x"}]}',
+        '{"version":2,"reviewers":{"family":"family-b","model":"model-x"}}',
+    ],
+)
+def test_review_policy_v2_malformed_fails_closed(
+    mock_api: tuple[dict[str, str], Path], raw_policy: str
+) -> None:
+    env, review = mock_api
+    controls = load_controls()
+    policy_path = _write_v2_policy(env, [{"family": "family-b", "model": "model-x"}])
+    baseline = command(
+        "github_controls.py", "review", "pb-commits-it/example", "7", str(review), env=env
+    )
+    assert baseline.returncode == 0 and baseline.stdout.strip() == "PASS"
+    for name in ["calls.jsonl", "status.json"]:
+        (review.parent / name).unlink(missing_ok=True)
+    policy_path.write_text(raw_policy)
+    with pytest.raises(ValueError, match="^invalid local review policy$"):
+        controls.review_policy(policy_path)
+    result = command(
+        "github_controls.py", "review", "pb-commits-it/example", "7", str(review), env=env
+    )
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert not (review.parent / "calls.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    "pr_arg,raw_review",
+    [
+        (
+            "7",
+            '{"schema":"field.review.v1","reviewed_sha":"'
+            + "a" * 40
+            + '","builder_family":"family-b","builder_family":"family-a","reviewer_family":"family-b","reviewer_model":"model-x","verdict":"PASS"}',
+        ),
+        (
+            "7",
+            '["schema","reviewed_sha","builder_family","reviewer_family","reviewer_model","verdict"]',
+        ),
+        (
+            "07",
+            None,
+        ),
+    ],
+)
+def test_review_document_and_pr_argument_fail_closed(
+    mock_api: tuple[dict[str, str], Path], pr_arg: str, raw_review: str | None
+) -> None:
+    env, review = mock_api
+    _write_v2_policy(env, [{"family": "family-b", "model": "model-x"}])
+    baseline = command(
+        "github_controls.py", "review", "pb-commits-it/example", "7", str(review), env=env
+    )
+    assert baseline.returncode == 0 and baseline.stdout.strip() == "PASS"
+    for name in ["calls.jsonl", "status.json"]:
+        (review.parent / name).unlink(missing_ok=True)
+    if raw_review is not None:
+        review.write_text(raw_review)
+    result = command(
+        "github_controls.py", "review", "pb-commits-it/example", pr_arg, str(review), env=env
     )
     assert result.returncode != 0 and result.stdout.strip() == "FAIL"
     assert not (review.parent / "calls.jsonl").exists()
