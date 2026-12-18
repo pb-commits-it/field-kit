@@ -10,17 +10,26 @@ const schemas = existsSync(local) ? local : fileURLToPath(new URL("../../../pyth
 const ajv = new Ajv2020({ strict: false, allErrors: false });
 (addFormats as unknown as (instance: Ajv2020) => void)(ajv);
 const validators = new Map<string, ReturnType<Ajv2020["compile"]>>();
+
+export type RecordedMethodPlugin = (manifest: JsonObject, contents: ReadonlyMap<string, Buffer>) => JsonObject;
+export interface VerifyOptions {
+  releasePath?: string;
+  methods?: Readonly<Record<string, RecordedMethodPlugin>>;
+}
+
 export function validate(value: unknown, schema: string): asserts value is JsonObject {
   if (!validators.has(schema)) validators.set(schema, ajv.compile(parseJson(readFileSync(resolve(schemas, schema)))));
   if (!validators.get(schema)!(value)) throw new Error("Schema validation failed");
   rejectPrivate(value);
 }
+
 export function validateRun(value: unknown): asserts value is JsonObject {
   if (!value || typeof value !== "object" || !("schema" in value)) throw new Error("Missing run schema");
   const schema = value.schema === "field.recorded-run.v1" ? "recorded-run.v1.json" : value.schema === "field.example-run.v1" ? "example-run.v1.json" : null;
   if (!schema) throw new Error("Unknown run schema");
   validate(value, schema);
 }
+
 export function recompute(raw: JsonObject): JsonObject {
   validate(raw, "ticket-score.v1.json");
   const ids = raw.cases.map((c: JsonObject) => c.id) as string[];
@@ -38,6 +47,17 @@ export function recompute(raw: JsonObject): JsonObject {
   }
   return result;
 }
+
+export function verifyTicketScoreV1(manifest: JsonObject, contents: ReadonlyMap<string, Buffer>): JsonObject {
+  const raw = parseJson(contents.get(manifest.evaluation.raw.file)!);
+  if (canonical(raw.cases.map((c: JsonObject) => ({ id: c.id, split: c.split }))) !== canonical(manifest.evaluation.cases)) throw new Error("Declared census mismatch");
+  return recompute(raw);
+}
+
+const BUILTIN_METHODS: Readonly<Record<string, RecordedMethodPlugin>> = {
+  "field.ticket-score.v1": verifyTicketScoreV1,
+};
+
 export class VerifiedRun {
   readonly isRecorded: boolean;
   constructor(readonly manifest: JsonObject, private readonly contents: Map<string, Buffer>, readonly manifestSha256: string) { this.isRecorded = manifest.schema === "field.recorded-run.v1"; }
@@ -48,7 +68,10 @@ export class VerifiedRun {
   }
   events(): JsonObject[] { return structuredClone(this.manifest.payload.trace.events); }
 }
-export function verify(manifestPath: string, releasePath = resolve(dirname(manifestPath), "release.json")): VerifiedRun {
+
+export function verify(manifestPath: string, releaseOrOptions?: string | VerifyOptions): VerifiedRun {
+  const options: VerifyOptions = typeof releaseOrOptions === "string" ? { releasePath: releaseOrOptions } : releaseOrOptions ?? {};
+  const releasePath = options.releasePath ?? resolve(dirname(manifestPath), "release.json");
   if (lstatSync(manifestPath).isSymbolicLink() || lstatSync(releasePath).isSymbolicLink()) throw new Error("Symlink root");
   const root = resolve(dirname(manifestPath));
   if (resolve(dirname(releasePath)) !== root) throw new Error("Release outside bundle");
@@ -90,19 +113,31 @@ export function verify(manifestPath: string, releasePath = resolve(dirname(manif
     if (manifest.files.find((entry: JsonObject) => entry.path === name).mime === "application/json") rejectOracle(parseJson(contents.get(name)!));
     pending.push(...graph.get(name)!);
   }
-  const raw = parseJson(contents.get(manifest.evaluation.raw.file)!);
-  const trace = parseJson(contents.get(manifest.payload.trace.projection.data.file)!);
-  validate(trace, "trace.v1.json");
-  if (canonical(trace.events) !== canonical(manifest.payload.trace.events)) throw new Error("Trace projection mismatch");
-  if (canonical(recompute(raw)) !== canonical(manifest.evaluation.aggregates)) throw new Error("Aggregate mismatch");
-  if (canonical(raw.cases.map((c: JsonObject) => ({ id: c.id, split: c.split }))) !== canonical(manifest.evaluation.cases)) throw new Error("Declared census mismatch");
+  const methodId = manifest.evaluation.method as string;
+  if (manifest.evaluation.aggregates.method !== methodId || manifest.provenance.scorer !== methodId) throw new Error("Method mismatch");
   if (canonical(manifest.payload.ticket_score) !== canonical(manifest.evaluation.raw)) throw new Error("Score mismatch");
+  const customMethods = options.methods ?? {};
+  for (const key of Object.keys(customMethods)) {
+    if (Object.hasOwn(BUILTIN_METHODS, key)) throw new Error(`Cannot override built-in method: ${key}`);
+  }
+  const registry: Record<string, RecordedMethodPlugin> = { ...BUILTIN_METHODS, ...customMethods };
+  const plugin = Object.hasOwn(registry, methodId) ? registry[methodId] : undefined;
+  if (!plugin) throw new Error(`Unverified method: ${methodId}`);
+  const pluginContents = new Map([...contents].map(([k, v]) => [k, Buffer.from(v)]));
+  const computed = plugin(structuredClone(manifest), pluginContents);
+  if (!computed || typeof computed !== "object" || canonical(computed) !== canonical(manifest.evaluation.aggregates)) throw new Error("Aggregate mismatch");
+  if ("projection" in manifest.payload.trace) {
+    const trace = parseJson(contents.get(manifest.payload.trace.projection.data.file)!);
+    validate(trace, "trace.v1.json");
+    if (canonical(trace.events) !== canonical(manifest.payload.trace.events)) throw new Error("Trace projection mismatch");
+  }
   manifest.payload.trace.events.forEach((event: JsonObject, i: number) => { if (event.sequence !== i) throw new Error("Trace order mismatch"); });
   if (manifest.payload.output.state !== "completed" && !manifest.payload.output.error) throw new Error("Missing failure reason");
   return new VerifiedRun(structuredClone(manifest), contents, digest(bytes));
 }
+
 export interface SourcePayload { body: Buffer; mime: string; role: string }
-export function writeBundle(directory: string, manifest: JsonObject, payloads: Record<string, SourcePayload>): string {
+export function writeBundle(directory: string, manifest: JsonObject, payloads: Record<string, SourcePayload>, options?: VerifyOptions): string {
   mkdirSync(directory, { recursive: true });
   const resolved = new Map<string, string>(), active = new Set<string>(), material = new Map<string, Buffer>();
   const entries: JsonObject[] = [];
@@ -136,5 +171,5 @@ export function writeBundle(directory: string, manifest: JsonObject, payloads: R
   material.set("release.json", Buffer.from(canonical({ schema: "field.recorded-release.v1", manifest: { path: "manifest.json", bytes: bytes.length, sha256: digest(bytes) }, files: final.files.map((f: JsonObject) => ({ path: f.path, bytes: f.bytes, sha256: f.sha256 })) })));
   for (const path of material.keys()) if (existsSync(safePath(directory, path))) throw new Error("Target exists");
   for (const [path, data] of material) { const target = safePath(directory, path); mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, data, { flag: "wx" }); }
-  const path = resolve(directory, "manifest.json"); verify(path); return path;
+  const path = resolve(directory, "manifest.json"); verify(path, options); return path;
 }

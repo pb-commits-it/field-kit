@@ -92,9 +92,18 @@
           "minLength": 1
         },
         "public_seed": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)"
+            }
+          ]
         },
         "fixture_manifest_sha256": {
           "type": "string",
@@ -108,7 +117,8 @@
           "const": "field.projection.v1"
         },
         "scorer": {
-          "const": "field.ticket-score.v1"
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.v[1-9][0-9]*$"
         },
         "source_schemas": {
           "type": "array",
@@ -332,7 +342,8 @@
       "type": "object",
       "properties": {
         "method": {
-          "const": "field.ticket-score.v1"
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.v[1-9][0-9]*$"
         },
         "cases": {
           "type": "array",
@@ -379,94 +390,125 @@
               "minimum": 0,
               "maximum": 9007199254740991
             },
-            "correct": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "resolved": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "escalated": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "proposed_wrong_actions": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "attempted_wrong_actions": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "committed_wrong_actions": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "statuses": {
-              "type": "object",
-              "properties": {
-                "completed": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "failed": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "missing": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "blocked": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "not-run": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                }
-              },
-              "required": [
-                "completed",
-                "failed",
-                "missing",
-                "blocked",
-                "not-run"
-              ],
-              "additionalProperties": false
-            },
-            "unit": {
-              "const": "cases"
-            },
             "method": {
-              "const": "field.ticket-score.v1"
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.v[1-9][0-9]*$"
             }
           },
           "required": [
             "denominator",
-            "correct",
-            "resolved",
-            "escalated",
-            "proposed_wrong_actions",
-            "attempted_wrong_actions",
-            "committed_wrong_actions",
-            "statuses",
-            "unit",
             "method"
           ],
-          "additionalProperties": false
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "method": {
+                    "const": "field.ticket-score.v1"
+                  }
+                },
+                "required": [
+                  "method"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "denominator": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "correct": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "resolved": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "escalated": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "proposed_wrong_actions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "attempted_wrong_actions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "committed_wrong_actions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "statuses": {
+                    "type": "object",
+                    "properties": {
+                      "completed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "failed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "missing": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "blocked": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "not-run": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "completed",
+                      "failed",
+                      "missing",
+                      "blocked",
+                      "not-run"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "unit": {
+                    "const": "cases"
+                  },
+                  "method": {
+                    "const": "field.ticket-score.v1"
+                  }
+                },
+                "required": [
+                  "denominator",
+                  "correct",
+                  "resolved",
+                  "escalated",
+                  "proposed_wrong_actions",
+                  "attempted_wrong_actions",
+                  "committed_wrong_actions",
+                  "statuses",
+                  "unit",
+                  "method"
+                ],
+                "additionalProperties": false
+              }
+            }
+          ]
         }
       },
       "required": [
@@ -2544,7 +2586,6 @@
           },
           "required": [
             "events",
-            "projection",
             "schema"
           ],
           "additionalProperties": false
