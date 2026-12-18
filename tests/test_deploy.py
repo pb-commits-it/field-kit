@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "templates/deploy/nginx_scratch.py"
+
+
+@pytest.fixture
+def fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
+    source = tmp_path / "live-fixture"
+    (source / "conf.d").mkdir(parents=True)
+    (source / "sites-available").mkdir()
+    (source / "sites-enabled").mkdir()
+    (source / "nginx.conf").write_text(
+        f"pid {source}/nginx.pid;\nevents {{ }}\nhttp {{ include {source}/conf.d/*.conf; include {source}/sites-enabled/*; }}\n"
+    )
+    (source / "conf.d/default.conf").write_text(
+        "server { listen 80 default_server; server_name example.invalid; location /arcade/ { return 200; } }\n"
+    )
+    (source / "sites-available/extra.conf").write_text(
+        "server { listen 80; server_name extra.example.invalid; }\n"
+    )
+    (source / "sites-enabled/extra.conf").symlink_to(source / "sites-available/extra.conf")
+    candidate = tmp_path / "candidate.conf"
+    candidate.write_text("server { listen 80; server_name field.example.invalid; }\n")
+    binary = tmp_path / "nginx-fixture"
+    binary.write_text("""#!/usr/bin/env python3
+import json,sys
+from pathlib import Path
+arguments=sys.argv[1:]
+root=Path(arguments[arguments.index('-p')+1])
+config=Path(arguments[arguments.index('-c')+1])
+assert '-t' in arguments and config.parent==root
+assert (root/'field-candidate.conf').is_file()
+assert 'field-candidate.conf' in config.read_text()
+(root/'fixture-command.json').write_text(json.dumps(arguments))
+""")
+    binary.chmod(0o755)
+    return source, candidate, binary
+
+
+def invoke(
+    source: Path, candidate: Path, scratch: Path, binary: Path
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "--source",
+            str(source),
+            "--candidate",
+            str(candidate),
+            "--scratch",
+            str(scratch),
+            "--nginx",
+            str(binary),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_scratch_fixture_is_separate_and_preserves_live_files(
+    fixture: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    source, candidate, binary = fixture
+    before = {
+        p.relative_to(source).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in source.rglob("*")
+        if p.is_file()
+    }
+    scratch = tmp_path / "scratch"
+    result = invoke(source, candidate, scratch, binary)
+    assert result.returncode == 0 and result.stdout.strip() == "PASS"
+    after = {
+        p.relative_to(source).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in source.rglob("*")
+        if p.is_file()
+    }
+    assert before == after
+    config = (scratch / "nginx.conf").read_text()
+    assert str(source) not in config
+    assert str(scratch / "conf.d/default.conf") in config
+    assert str(scratch / "sites-available/extra.conf") in config
+    assert "/arcade/" in (scratch / "conf.d/default.conf").read_text()
+    assert (scratch / "fixture-command.json").exists()
+
+
+@pytest.mark.parametrize(
+    "failure", ["nginx-rejects", "missing-include", "cycle", "existing-scratch", "unrendered"]
+)
+def test_scratch_failure_exits_nonzero(
+    fixture: tuple[Path, Path, Path], tmp_path: Path, failure: str
+) -> None:
+    source, candidate, binary = fixture
+    scratch = tmp_path / "scratch"
+    if failure == "nginx-rejects":
+        binary.write_text("#!/bin/sh\nexit 1\n")
+    elif failure == "missing-include":
+        (source / "nginx.conf").write_text("events {} http { include absent.conf; }\n")
+    elif failure == "cycle":
+        (source / "conf.d/default.conf").write_text("include nginx.conf;\n")
+    elif failure == "existing-scratch":
+        scratch.mkdir()
+    elif failure == "unrendered":
+        candidate.write_text("server { listen @PORT@; }\n")
+    result = invoke(source, candidate, scratch, binary)
+    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+
+
+def test_deployment_templates_encode_five_owners_and_static_routes() -> None:
+    config = (ROOT / "templates/deploy/field-tls.conf").read_text()
+    for prefix in ["support", "claims", "plant", "bank", "scoping"]:
+        assert f"location = /{prefix}/" in config
+    for slug in [
+        "durable-approval-gate",
+        "pii-masking-proxy",
+        "permissioned-retrieval",
+        "mcp-erp-bridge",
+        "agent-delegation-broker",
+    ]:
+        assert f"/run/field/{slug}/app.sock" in config
+    assert "default_server" not in config and "map_hash_bucket_size" not in config
+    unit = (ROOT / "templates/deploy/field-owner.service.in").read_text()
+    for rule in [
+        "PrivateNetwork=yes",
+        "RestrictAddressFamilies=AF_UNIX",
+        "ProtectSystem=strict",
+        "Slice=field.slice",
+        "MemorySwapMax=0",
+        "Group=field-@SLUG@",
+    ]:
+        assert rule in unit

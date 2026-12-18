@@ -1,0 +1,4 @@
+# Run the approved trusted provisioning after RuntimeDirectory creation/recreation.
+d /run/field/@SLUG@ 0750 field-@SLUG@ www-data -
+z /run/field/@SLUG@ 0750 field-@SLUG@ www-data -
+d /var/lib/field/@SLUG@ 0700 field-@SLUG@ field-@SLUG@ -

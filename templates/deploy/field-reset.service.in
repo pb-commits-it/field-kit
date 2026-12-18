@@ -1,0 +1,20 @@
+[Unit]
+Description=Request the owned sandbox expiry sweep for @SLUG@
+Requires=field-@SLUG@.service
+
+[Service]
+Type=oneshot
+User=field-@SLUG@
+Group=field-@SLUG@
+Slice=field.slice
+ExecStart=/opt/field/@SLUG@/current/.venv/bin/python -m @MODULE@ sweep --control /run/field/@SLUG@/control.sock
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/field/@SLUG@
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+LimitCORE=0

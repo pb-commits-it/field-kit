@@ -1,0 +1,15 @@
+# Deployment drafts
+
+These files are templates, not an installed or validated server configuration. Render every `@PARAMETER@` from the project's measured budget and reviewed runtime interface. The owner service implements socket activation, watchdog notification and its scoped sweep command. The timer requests the owning supervisor's sweep; it never deletes databases or cancels accepted approvals.
+
+The runtime directory must receive its trusted `www-data` directory group after every creation/recreation. The service retains its private primary group and never joins the nginx group. The tmpfiles draft states that ownership; the privileged, fixed-path ExecStartPre provisioning is ordered after RuntimeDirectory creation; the project deployment must test it alongside socket activation. Project 7 also needs the separately scoped health group and health-socket writable path from the platform operations decision.
+
+Keep code and assets immutable under `/opt/field/<slug>/`; keep private state under `/var/lib/field/<slug>/v<schema-major>/`. Exclude ephemeral visitor databases, session records, WAL/SHM and custom text from scheduled backups. Accepted approvals still drain to their original terminal receipts before cleanup or a schema switch. Rollback after new approvals requires compatible settlement code; never point an older executable at a newer state schema.
+
+The nginx host serves six static landing pages and all twelve project prefixes. Only the five explicitly live owners receive API traffic over Unix sockets. Initial read-only views and lexical search are outside mandatory session minting. The future session authority must validate live/private requests, and applications must reject unknown API endpoints without SPA fallback. There is no active application or session-authority implementation in this kit.
+
+The HTTP-only bootstrap precedes certificate issuance. The TLS template references only the separate field certificate lineage. Neither template changes the existing default host, existing site routes, shared hash settings or renewal lineage. Agree any shared directive change with the existing site owner.
+
+At the later approved server preflight, `nginx-scratch-test.sh --candidate <rendered.conf> --scratch <new-directory>` copies the complete configuration tree and its effective includes into a private scratch directory, rewrites every include to that tree, redirects logs and pid paths there, adds the candidate and invokes the server's own `nginx -t -p ... -c ...`. Certificate and module paths remain read-only references to installed server assets. A local fixture test checks this script's behavior; it is not a passing server preflight.
+
+Before any human-applied switch, verify existing host/SNI/arcade routes, both composed rollbacks, socket groups after reload, the shared hash settings, all-lineage certificate renewal, effective cgroup/systemd isolation and measured resource headroom. No DNS, certificate, firewall, server or service change is authorized by these drafts.

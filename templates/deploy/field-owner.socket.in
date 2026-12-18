@@ -1,0 +1,13 @@
+[Unit]
+Description=Fictional engagement socket @SLUG@
+
+[Socket]
+ListenStream=/run/field/@SLUG@/app.sock
+SocketUser=field-@SLUG@
+SocketGroup=www-data
+SocketMode=0660
+DirectoryMode=0750
+Service=field-@SLUG@.service
+
+[Install]
+WantedBy=sockets.target
