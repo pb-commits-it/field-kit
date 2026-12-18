@@ -29,7 +29,7 @@ try {
   if (raw.length !== manifest.clearance.bytes || hash(raw) !== manifest.clearance.sha256) throw Error("receipt changed");
   const receipt = JSON.parse(raw);
   if (!keys(receipt, ["schema", "candidate", "policy", "artifact_set_sha256", "result", "key_id", "signature"]) || Object.values(receipt).some(v => typeof v !== "string")) throw Error("receipt");
-  if (receipt.schema !== "field.clearance.v1" || receipt.candidate !== manifest.candidate || receipt.policy !== "field.name-policy.v1" || receipt.result !== "pass" || receipt.artifact_set_sha256 !== hash(canonical(inventory))) throw Error("clearance");
+  if (receipt.schema !== "field.clearance.v1" || receipt.candidate !== manifest.candidate || receipt.policy !== "field.name-policy.v2" || receipt.result !== "pass" || receipt.artifact_set_sha256 !== hash(canonical(inventory))) throw Error("clearance");
   if (!Object.hasOwn(trusted, receipt.key_id)) throw Error("untrusted issuer");
   const keyBytes = Buffer.from(trusted[receipt.key_id], "base64");
   if (keyBytes.length !== 32) throw Error("public key");

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from fieldkit.name_check import check_text
+from fieldkit.name_check import check_candidate, check_text
 
 ROOT = Path(__file__).resolve().parents[1]
 IDENTITY = "288492227+pb-commits-it@users.noreply.github.com"
@@ -197,10 +197,13 @@ def test_names_fail_closed_and_normalize(tmp_path: Path) -> None:
     assert not check_text("safe", policy)
     policy.write_text("Test Quasar LLC\n")
     assert check_text("fictional distributor example", policy)
+    assert check_text("test quazer", policy)
+    assert check_candidate("Test Quasar LLC", policy) == "fail"
+    assert check_candidate("Tast Quasar", policy) == "fail"
+    assert check_candidate("TestQuazer", policy) == "review"
     for value in [
         "Tést Quasar Incorporated",
         "TEST-QUASAR",
-        "test quazer",
         "test quasar subsidiary",
     ]:
         assert not check_text(value, policy)

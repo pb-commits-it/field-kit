@@ -10,7 +10,7 @@
       "minLength": 1
     },
     "policy": {
-      "const": "field.name-policy.v1"
+      "const": "field.name-policy.v2"
     },
     "artifact_set_sha256": {
       "type": "string",

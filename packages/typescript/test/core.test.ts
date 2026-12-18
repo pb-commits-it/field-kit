@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { canonical, parseJson } from "../src/common.js";
 import { labels, registerDemoLabel } from "../src/demo-label.js";
-import { checkText } from "../src/name-check.js";
+import { checkText, checkCandidate } from "../src/name-check.js";
 import { validate, verify, writeBundle } from "../src/recorded-run.js";
 import { generate } from "../src/synthetic.js";
 
@@ -43,7 +43,10 @@ describe("shared contracts", () => {
     expect(checkText("safe", path)).toBe(false);
     writeFileSync(path, "Test Quasar LLC\n");
     expect(checkText("fictional distributor example", path)).toBe(true);
-    for (const text of ["Tést Quasar Incorporated", "TEST-QUASAR", "test quazer"]) expect(checkText(text, path)).toBe(false);
+    expect(checkText("test quazer", path)).toBe(true);
+    expect(checkCandidate("TestQuazer", path)).toBe("review");
+    expect(checkCandidate("TEST QUASAR", path)).toBe("fail");
+    for (const text of ["Tést Quasar Incorporated", "TEST-QUASAR"]) expect(checkText(text, path)).toBe(false);
   });
   it("labels planned, example, captured and visitor inputs distinctly", () => {
     expect(labels("model").at(-1)).toBe("Planned model run");

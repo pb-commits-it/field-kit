@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .clearance import issue, verify_release
 from .common import InvalidArtifact, canonical
-from .name_check import DEFAULT_DENYLIST, check_text
+from .name_check import DEFAULT_DENYLIST, check_candidate, check_text
 from .recorded import verify
 
 
@@ -33,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     issuer.add_argument("--out", type=Path, required=True)
     name = commands.add_parser("name-check")
     name.add_argument("--denylist", type=Path, default=DEFAULT_DENYLIST)
+    name.add_argument("--mode", choices=["content", "candidate"], default="content")
     args = parser.parse_args(argv)
     try:
         if args.command == "recorded":
@@ -48,8 +49,17 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 with args.out.open("xb") as stream:
                     stream.write(canonical(receipt))
-        elif not check_text(sys.stdin.read(), args.denylist):
-            raise InvalidArtifact("name check failed")
+        else:
+            text = sys.stdin.read()
+            verdict = (
+                check_candidate(text, args.denylist)
+                if args.mode == "candidate"
+                else "pass"
+                if check_text(text, args.denylist)
+                else "fail"
+            )
+            print(verdict.upper())
+            return 0 if verdict == "pass" else 1
         print("PASS")
         return 0
     except (OSError, ValueError, TypeError, KeyError, RecursionError):

@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from .common import InvalidArtifact, canonical, digest, read_json, safe_path
-from .name_check import DEFAULT_DENYLIST, POLICY_VERSION, check_bytes, check_text
+from .name_check import DEFAULT_DENYLIST, POLICY_VERSION, check_bytes, check_candidate, check_text
 from .recorded import validate
 
 SCHEMA = "field.clearance.v1"
@@ -36,7 +36,7 @@ def issue(
     denylist: Path = DEFAULT_DENYLIST,
 ) -> dict[str, Any]:
     """Sign an exact text artifact inventory after the local private scan passes."""
-    if not candidate.strip() or not key_id or not check_text(candidate, denylist):
+    if not candidate.strip() or not key_id or check_candidate(candidate, denylist) != "pass":
         raise InvalidArtifact("clearance failed")
     if private_key.resolve().is_relative_to(root.resolve()) or denylist.resolve().is_relative_to(
         root.resolve()
