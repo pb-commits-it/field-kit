@@ -116,11 +116,21 @@ it("enforces method plugin registry, optional trace projection and string seeds 
   const pathNoProj = writeBundle(dirNoProj, noProjManifest, inputsNoProj);
   expect(verify(pathNoProj).manifest.provenance.public_seed).toBe("example-seed-v1");
 
-  // Invalid seed types rejected
-  for (const invalidSeed of [true, false, 1.25, -1, null, "", "  ", "seed space", "\ufeffseed", [], {}]) {
-    const m = structuredClone(source.manifest);
-    m.provenance.public_seed = invalidSeed;
-    expect(() => validate(m, "example-run.v1.json")).toThrow();
+  // Invalid seed types rejected across both schemas
+  const recordedTemplate = structuredClone(source.manifest);
+  recordedTemplate.schema = "field.recorded-run.v1";
+  delete recordedTemplate.labels.example;
+  recordedTemplate.labels.recorded = true;
+  delete recordedTemplate.identity.recorded_at_unavailable_reason;
+  recordedTemplate.identity.recorded_at = "2026-12-18T00:00:00Z";
+  recordedTemplate.provenance.evidence_kind = "captured";
+  for (const invalidSeed of [true, false, 1.25, -1, null, "", "  ", "seed space", "\ufeffseed", "example-seed-v1\n", "\nexample-seed-v1", [], {}]) {
+    const mExample = structuredClone(source.manifest);
+    mExample.provenance.public_seed = invalidSeed;
+    expect(() => validate(mExample, "example-run.v1.json")).toThrow();
+    const mRecorded = structuredClone(recordedTemplate);
+    mRecorded.provenance.public_seed = invalidSeed;
+    expect(() => validate(mRecorded, "recorded-run.v1.json")).toThrow();
   }
 
   // Built-in method override rejected

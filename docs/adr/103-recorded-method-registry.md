@@ -40,6 +40,6 @@ schema version bump:
    projection object (not `null`) whose `events` match `payload.trace.events`.
 3. **String or integer `provenance.public_seed`.** `provenance.public_seed`
    accepts either a non-negative safe integer or an ASCII identifier matching
-   `^[A-Za-z0-9][A-Za-z0-9._-]*$`, rejecting booleans, floats, `null`, empty or
-   whitespace strings, control/invisible characters, and structured values
-   identically across Python and ECMAScript.
+   `^[A-Za-z0-9][A-Za-z0-9._-]*$(?!\n)`, rejecting booleans, floats, `null`, empty or
+   whitespace strings, trailing newlines, control/invisible characters, and structured
+   values identically across Python and ECMAScript.

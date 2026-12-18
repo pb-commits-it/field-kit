@@ -346,6 +346,8 @@ def test_bundle_without_trace_projection_is_accepted_and_mismatched_projection_r
         "   ",
         "seed with spaces",
         "\ufeffseed",
+        "example-seed-v1\n",
+        "\nexample-seed-v1",
         ["seed"],
         {"seed": "v1"},
     ],
@@ -366,6 +368,88 @@ def test_public_seed_accepts_string_or_integer_and_rejects_other_types(
     invalid_manifest["provenance"]["public_seed"] = bad_seed
     with pytest.raises(InvalidArtifact):
         validate_run(invalid_manifest)
+
+
+@pytest.mark.parametrize("schema_kind", ["example", "recorded"])
+def test_public_seed_trailing_newline_rejected_in_both_schemas(
+    tmp_path: Path, schema_kind: str
+) -> None:
+    from fieldkit.recorded import validate_run
+
+    manifest, payloads = example_inputs()
+    if schema_kind == "recorded":
+        manifest["schema"] = "field.recorded-run.v1"
+        manifest["labels"].pop("example")
+        manifest["labels"]["recorded"] = True
+        manifest["identity"].pop("recorded_at_unavailable_reason")
+        manifest["identity"]["recorded_at"] = "2026-12-18T00:00:00Z"
+        manifest["provenance"]["evidence_kind"] = "captured"
+    manifest["provenance"]["public_seed"] = "example-seed-v1"
+    valid_path = write_bundle(tmp_path / f"valid-{schema_kind}", manifest, payloads)
+    written = read_json(valid_path.read_bytes())
+    validate_run(written)
+
+    trailing_nl = json.loads(canonical(written))
+    trailing_nl["provenance"]["public_seed"] = "example-seed-v1\n"
+    with pytest.raises(InvalidArtifact):
+        validate_run(trailing_nl)
+
+
+@pytest.mark.parametrize(
+    "bad_return_kind",
+    ["set", "nan", "int_key", "nested_int_key", "tuple_int_key", "cycle"],
+)
+def test_non_json_plugin_return_raises_invalid_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_return_kind: str
+) -> None:
+    from importlib.metadata import EntryPoint
+
+    import fieldkit.recorded as recorded_mod
+
+    cyclic: dict[object, object] = {"denominator": 2, "method": "example.custom-score.v1"}
+    cyclic["self"] = cyclic
+    cases: dict[str, dict[object, object]] = {
+        "set": {"denominator": 2, "method": "example.custom-score.v1", "passed": {1}},
+        "nan": {"denominator": 2, "method": "example.custom-score.v1", "passed": float("nan")},
+        "int_key": {1: 2, "method": "example.custom-score.v1"},
+        "nested_int_key": {
+            "denominator": 2,
+            "method": "example.custom-score.v1",
+            "passed": 1,
+            "extra": {1: 2},
+        },
+        "tuple_int_key": {
+            "denominator": 2,
+            "method": "example.custom-score.v1",
+            "passed": 1,
+            "extra": ({1: 2},),
+        },
+        "cycle": cyclic,
+    }
+    bad_return = cases[bad_return_kind]
+
+    manifest, payloads = example_inputs()
+    custom_method = "example.custom-score.v1"
+    for target in (manifest["evaluation"], manifest["evaluation"]["aggregates"]):
+        target["method"] = custom_method
+    manifest["provenance"]["scorer"] = custom_method
+    manifest["evaluation"]["aggregates"] = {
+        "denominator": 2,
+        "method": custom_method,
+        "passed": 1,
+    }
+    if bad_return_kind == "nested_int_key":
+        manifest["evaluation"]["aggregates"]["extra"] = {"1": 2}
+    elif bad_return_kind == "tuple_int_key":
+        manifest["evaluation"]["aggregates"]["extra"] = [{"1": 2}]
+    monkeypatch.setattr(
+        recorded_mod,
+        "entry_points",
+        lambda *, group: [EntryPoint(name=custom_method, value="fake:plugin", group=group)],
+    )
+    monkeypatch.setattr(EntryPoint, "load", lambda self: lambda m, c: bad_return)
+    with pytest.raises(InvalidArtifact, match="aggregate mismatch"):
+        write_bundle(tmp_path / "non-json-plugin", manifest, payloads)
 
 
 def test_support_policy_v1_is_packaged_and_strict() -> None:

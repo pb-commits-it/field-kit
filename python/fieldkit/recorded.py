@@ -219,9 +219,25 @@ def verify(manifest_path: Path, release_path: Path | None = None) -> VerifiedRun
         raise
     except Exception as error:
         raise InvalidArtifact("recorded method validation failed") from error
-    if not isinstance(computed, dict) or canonical(computed) != canonical(
-        manifest["evaluation"]["aggregates"]
-    ):
+
+    def _is_json_value(obj: Any) -> bool:
+        if obj is None or isinstance(obj, (str, int, float, bool)):
+            return True
+        if isinstance(obj, list):
+            return all(_is_json_value(item) for item in obj)
+        if isinstance(obj, dict):
+            return all(isinstance(k, str) and _is_json_value(v) for k, v in obj.items())
+        return False
+
+    try:
+        if not isinstance(computed, dict) or not _is_json_value(computed):
+            raise InvalidArtifact("aggregate mismatch")
+        computed_bytes = canonical(computed)
+    except InvalidArtifact:
+        raise
+    except (TypeError, ValueError, RecursionError) as error:
+        raise InvalidArtifact("aggregate mismatch") from error
+    if computed_bytes != canonical(manifest["evaluation"]["aggregates"]):
         raise InvalidArtifact("aggregate mismatch")
 
     payload = manifest["payload"]
