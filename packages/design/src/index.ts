@@ -17,3 +17,5 @@ export {
   type SvgOptions,
 } from './marks.ts';
 export { CLIENT_NAMES } from './clients.ts';
+export { PLATE_SELECTOR, PLATE_TEXT, plateHTML, type PlateOptions } from './plate.ts';
+export { hubBarHTML, type HubBarOptions, type HubLink } from './hub-bar.ts';
