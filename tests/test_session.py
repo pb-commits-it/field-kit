@@ -1,6 +1,7 @@
 """session/v1: minting, validation, budgets and the cookie contract. Every refusal allocates nothing."""
 
 import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -199,3 +200,53 @@ def test_prefix_lengths_and_busy_timeout_are_checked_when_built(
         SessionAuthority(tmp_path / "r.db", origin=ORIGIN, lifetime_s=60, budget=budget, **bad)
     edges = {"ipv4_prefix": 0, "ipv6_prefix": 128, "busy_timeout_ms": 0}
     SessionAuthority(tmp_path / "r.db", origin=ORIGIN, lifetime_s=60, budget=budget, **edges)
+
+
+def test_an_authority_that_is_not_open_keys_nothing(auth: SessionAuthority, tmp_path: Path) -> None:
+    fresh = SessionAuthority(
+        tmp_path / "other.db", origin=ORIGIN, lifetime_s=60, budget=auth.budget
+    )
+    with pytest.raises(RuntimeError, match="not open"):
+        fresh.network_keys("198.51.100.4")  # no key loaded: never an unkeyed hash
+    auth.network_keys("198.51.100.4")
+    auth.close()
+    with pytest.raises(RuntimeError, match="not open"):
+        auth.network_keys("198.51.100.4")
+
+
+def test_a_failed_open_leaves_the_authority_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "registry.db"
+    with sqlite3.connect(path) as other:  # a registry from some other schema version
+        other.execute("CREATE TABLE meta (id INTEGER PRIMARY KEY, schema_version, network_key)")
+        other.execute("INSERT INTO meta VALUES (1, 999, randomblob(32))")
+    other.close()
+    connections: list[sqlite3.Connection] = []
+    connect = sqlite3.connect
+
+    def kept(*args: object, **kwargs: object) -> sqlite3.Connection:
+        connections.append(connect(*args, **kwargs))  # type: ignore[arg-type]
+        return connections[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", kept)
+    a = SessionAuthority(path, origin=ORIGIN, lifetime_s=60, budget=Budget(1, 1, 1, 60))
+    with pytest.raises(RuntimeError, match="unexpected schema version"):
+        a.open()
+    with pytest.raises(RuntimeError, match="not open"):
+        a.conn  # noqa: B018
+    with pytest.raises(RuntimeError, match="not open"):
+        a.network_keys("198.51.100.4")
+    with pytest.raises(sqlite3.ProgrammingError):  # its connection was closed, not left open
+        connections[0].execute("SELECT 1")
+
+
+def test_close_waits_for_a_call_in_progress(auth: SessionAuthority) -> None:
+    closed = threading.Event()
+    closer = threading.Thread(target=lambda: (auth.close(), closed.set()))
+    with auth._lock:  # what a call in progress on another thread holds
+        closer.start()
+        assert not closed.wait(0.2)
+        assert auth.conn.execute("SELECT 1").fetchone() == (1,)
+    closer.join(5)
+    assert closed.is_set()
