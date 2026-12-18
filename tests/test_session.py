@@ -5,7 +5,15 @@ import threading
 from pathlib import Path
 
 import pytest
-from fieldkit.session import COOKIE, Budget, Refused, SessionAuthority, network_identity, token_hash
+from fieldkit.session import (
+    COOKIE,
+    Budget,
+    Refused,
+    RegistryBusy,
+    SessionAuthority,
+    network_identity,
+    token_hash,
+)
 
 ORIGIN = "https://field.example"
 T = 1_800_000_000_000
@@ -250,3 +258,32 @@ def test_close_waits_for_a_call_in_progress(auth: SessionAuthority) -> None:
         assert auth.conn.execute("SELECT 1").fetchone() == (1,)
     closer.join(5)
     assert closed.is_set()
+
+
+def test_a_locked_registry_is_busy_and_nothing_is_issued(tmp_path: Path) -> None:
+    a = SessionAuthority(
+        tmp_path / "registry.db",
+        origin=ORIGIN,
+        lifetime_s=60,
+        budget=Budget(1, 1, 1, 60),
+        busy_timeout_ms=50,
+    )
+    a.open()
+    writer = sqlite3.connect(a.path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")  # another connection holds the write lock
+    with pytest.raises(RegistryBusy):
+        a.mint(origin=ORIGIN, address="203.0.113.7", presented=None, now_ms=T)
+    with pytest.raises(RegistryBusy):
+        a.sweep(T)
+    writer.execute("ROLLBACK")
+    writer.close()
+    assert sessions(a) == 0
+    assert a.mint(origin=ORIGIN, address="203.0.113.7", presented=None, now_ms=T).created
+
+
+def test_an_error_other_than_a_lock_is_not_reported_as_busy(auth: SessionAuthority) -> None:
+    auth.conn.execute("PRAGMA query_only = ON")  # BEGIN IMMEDIATE now fails: SQLITE_READONLY
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        auth.mint(origin=ORIGIN, address="203.0.113.7", presented=None, now_ms=T)
+    auth.conn.execute("PRAGMA query_only = OFF")
+    assert sessions(auth) == 0
