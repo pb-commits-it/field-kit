@@ -12,7 +12,7 @@ It is plain CSS, SVG and small typed TypeScript functions that return markup, so
 | `css/tokens.css`, `src/tokens.ts` | The same tokens as CSS custom properties (`--fk-…`) and as typed constants, both written from the JSON by `npm run tokens`. |
 | `css/fonts.css`, `fonts/` | Five self-hosted, subset OFL faces with their licences and `fonts/SOURCES.json`. |
 | `css/base.css` | Focus ring, screen-reader text and the skip link. |
-| `css/plate.css`, `src/plate.ts` | The plate, for F1's `<field-demo-label>` element and its plain-markup fallback. |
+| `css/plate.css`, `src/plate.ts` | The plate, for the kit's `<field-demo-label>` element and its plain-markup fallback. |
 | `css/hub-bar.css`, `src/hub-bar.ts` | The hub bar: the field mark, a crumbs slot, the plate and a links slot. |
 | `src/marks.ts`, `svg/` | The vernier mark, wordmarks, client marks and lockups, as SVG strings and as standalone files. |
 | `src/contrast.ts` | WCAG 2.x contrast ratio, for brand boards and tests. |
@@ -50,7 +50,7 @@ On a dark ground, add `fk-on-dark` to the container so the focus ring turns hold
 npm run check     # typecheck, then every test
 ```
 
-The tests check that the CSS and TypeScript tokens match the JSON, that every declared pairing meets WCAG AA for its kind, that every SVG parses and is vector only, that the plate text is exactly "Demo · fictional client", and that the fonts match their records and fit a byte budget (72 KiB in all, 36 KiB for the hub's first view; the reasoning is in ADR 101). One test checks F1's `<field-demo-label>` element and is skipped by name until that module is on the same branch; set `FIELD_KIT_DEMO_LABEL` to its path to run it sooner.
+The tests check that the CSS and TypeScript tokens match the JSON, that every declared pairing meets WCAG AA for its kind, that every SVG parses and is vector only, that the plate text is exactly "Demo · fictional client", and that the fonts match their records and fit a byte budget (72 KiB in all, 36 KiB for the hub's first view; the reasoning is in ADR 101). One test checks the kit's `<field-demo-label>` element and is skipped by name until that module is on the same branch; set `FIELD_KIT_DEMO_LABEL` to its path to run it sooner.
 
 ## Licence
 

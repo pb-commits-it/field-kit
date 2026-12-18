@@ -1,8 +1,8 @@
-// The "Demo · fictional client" plate. Its styling (css/plate.css) applies to F1's <field-demo-label> element and to
+// The "Demo · fictional client" plate. Its styling (css/plate.css) applies to the kit's <field-demo-label> element and to
 // this plain-markup fallback alike; the element's own logic (which labels, which role) stays in the element.
 import { escapeHTML } from './html.ts';
 
-/** The plate's text, exactly: rule 14's label for every page that shows a fictional client. */
+/** The plate's text, exactly: the label on every page that shows a fictional client. */
 export const PLATE_TEXT = 'Demo · fictional client';
 
 /** Everything css/plate.css styles as the plate. */

@@ -1,4 +1,4 @@
-// Wordmark outlines from direction 1 (G-DESIGN round 2, app/src/brand/wordmarks.json). Each word was shaped with
+// Wordmark outlines from the design prototype's brand wordmarks. Each word was shaped with
 // HarfBuzz from the OFL face named below and its outlines written as one SVG path, so no font is needed to draw it.
 // Units: 100 per em, baseline at y = 0; y0 is minus the cap height. Keys are client letters; the client names are
 // provisional fictional names, and a renamed client gets a redrawn wordmark.

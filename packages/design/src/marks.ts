@@ -1,5 +1,5 @@
 // The field vernier mark, the client marks and their lockups, as SVG markup strings: no framework, no raster.
-// Geometry is direction 1's (G-DESIGN round 2, app/src/brand/marks.tsx), drawn to the same coordinates.
+// Geometry is the design prototype's (its brand marks), drawn to the same coordinates.
 import { escapeHTML, num } from './html.ts';
 import { color } from './tokens.ts';
 import { WORDMARKS, type WordmarkKey } from './wordmarks.ts';
@@ -226,7 +226,7 @@ export function fieldLogoSVG(opts: SvgOptions & { height?: number; ink?: string;
   return lockup(mark, h * 1.25, [{ key: 'field', cap: h, fill: ink }], h * 0.28, 0, { title: 'field', ...opts });
 }
 
-/** Mark size relative to the wordmark's cap height, from direction 1's brand board. */
+/** Mark size relative to the wordmark's cap height, from the design's brand board. */
 const LOGO = {
   a: { word: 'a', tag: 'a-tag', mark: 1.3, markWithTag: 1.75 },
   b: { word: 'b', tag: 'b-tag', mark: 1.47, markWithTag: 1.75 },

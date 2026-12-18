@@ -1,5 +1,5 @@
-/* The maker's plate: "Demo · fictional client", designed into the hub chrome (rule 14: every page carries it).
-   It styles F1's <field-demo-label kind="…"> element, which sets its own text and role="note", and the plain-markup
+/* The maker's plate: "Demo · fictional client", designed into the hub chrome: every page carries it.
+   It styles the kit's <field-demo-label kind="…"> element, which sets its own text and role="note", and the plain-markup
    fallback for pages with no script: <p class="fk-plate" role="note">Demo · fictional client</p>. The two screws are
    pseudo-elements, so the element's text stays exactly the label text. */
 field-demo-label,

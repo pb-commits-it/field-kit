@@ -1,5 +1,5 @@
 // The `field` hub bar: the mark back to the hub, a crumbs slot saying where you are, the demo plate and a links slot.
-// It sits above any client's own chrome on every page (direction 1's hub identity). Markup only; css/hub-bar.css styles it.
+// It sits above any client's own chrome on every page (the hub's identity). Markup only; css/hub-bar.css styles it.
 import { escapeHTML } from './html.ts';
 import { fieldLogoSVG } from './marks.ts';
 import { plateHTML } from './plate.ts';

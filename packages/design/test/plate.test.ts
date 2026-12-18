@@ -45,16 +45,16 @@ test('plate.css styles both the field-demo-label element and the fallback, screw
   assert.match(CSS, /text-transform:\s*uppercase/);
 });
 
-// F1's element is on F1's branch, not this one. After the merge it sits at packages/typescript/src/demo-label.ts; set
+// The element is on another kit branch, not this one. After the merge it sits at packages/typescript/src/demo-label.ts; set
 // FIELD_KIT_DEMO_LABEL to its path to check it before then. The test checks the contract this package styles: the tag
 // name, the leading label and role="note". It doesn't copy or re-implement the element.
 const MERGED = fileURLToPath(new URL('../../typescript/src/demo-label.ts', import.meta.url));
 const elementPath = process.env['FIELD_KIT_DEMO_LABEL'] ?? (existsSync(MERGED) ? MERGED : undefined);
 
-if (!elementPath) console.info("skipping the field-demo-label contract: F1's module isn't on this branch yet; set FIELD_KIT_DEMO_LABEL to check it");
+if (!elementPath) console.info("skipping the field-demo-label contract: its module isn't on this branch yet; set FIELD_KIT_DEMO_LABEL to check it");
 
 test.skipIf(!elementPath)(
-  "F1's field-demo-label renders text the plate styles: it starts with the plate text and is a note",
+  "the kit's field-demo-label renders text the plate styles: it starts with the plate text and is a note",
   async () => {
     const mod = (await import(pathToFileURL(elementPath ?? '').href)) as {
       registerDemoLabel: (registry: CustomElementRegistry) => void;
