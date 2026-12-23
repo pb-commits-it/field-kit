@@ -176,6 +176,44 @@
           "run": "npm run build"
         }
       ]
+    },
+    "security": {
+      "runs-on": "ubuntu-22.04",
+      "permissions": {
+        "contents": "read"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "fetch-depth": 0,
+            "persist-credentials": false,
+            "ref": "${{ github.event.pull_request.head.sha || github.sha }}"
+          }
+        },
+        {
+          "uses": "astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff",
+          "with": {
+            "version": "0.9.26",
+            "enable-cache": false
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version-file": ".node-version"
+          }
+        },
+        {
+          "run": "python3 scripts/install_gitleaks.py\necho \"$PWD/.toolchain/bin\" >> \"$GITHUB_PATH\"\n.toolchain/bin/gitleaks git --redact --exit-code 1 --no-banner .\n.toolchain/bin/gitleaks dir --redact --exit-code 1 --no-banner ."
+        },
+        {
+          "run": "uvx pip-audit --progress-spinner off --disable-pip -r toolchain/font-requirements.txt"
+        },
+        {
+          "run": "npm audit --omit=dev --audit-level=high"
+        }
+      ]
     }
   }
 }

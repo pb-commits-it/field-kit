@@ -78,7 +78,16 @@ def test_workflow_policy_accepts_all_profiles(tmp_path: Path) -> None:
     folder = tmp_path / ".github/workflows"
     folder.mkdir(parents=True)
     for profile in ["python", "web-static", "fullstack"]:
-        (folder / "ci.yml").write_text((ROOT / f"templates/ci/{profile}.yml").read_text())
+        raw = (ROOT / f"templates/ci/{profile}.yml").read_text()
+        doc = json.loads(raw)
+        assert "security" in doc["jobs"], f"{profile}.yml missing security job"
+        sec_steps = "\n".join(s.get("run", "") for s in doc["jobs"]["security"]["steps"])
+        assert "gitleaks" in sec_steps
+        if profile != "web-static":
+            assert "pip-audit" in sec_steps
+        if profile != "python":
+            assert "npm audit --omit=dev --audit-level=high" in sec_steps
+        (folder / "ci.yml").write_text(raw)
         assert command("check_workflows.py", str(tmp_path)).returncode == 0
 
 
