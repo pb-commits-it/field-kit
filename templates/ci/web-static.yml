@@ -95,7 +95,7 @@
           }
         },
         {
-          "run": "test \"$(npm --version)\" = 11.6.0\nnpm ci --ignore-scripts --no-audit --no-fund"
+          "run": "test \"$(npm --version)\" = 11.6.0\nnpm ci --include=dev --ignore-scripts --no-audit --no-fund"
         },
         {
           "run": "npm run lint"
@@ -120,7 +120,7 @@
           }
         },
         {
-          "run": "test \"$(npm --version)\" = 11.6.0\nnpm ci --ignore-scripts --no-audit --no-fund"
+          "run": "test \"$(npm --version)\" = 11.6.0\nnpm ci --include=dev --ignore-scripts --no-audit --no-fund"
         },
         {
           "run": "npm run typecheck"
@@ -145,7 +145,7 @@
           }
         },
         {
-          "run": "test \"$(npm --version)\" = 11.6.0\nnpm ci --ignore-scripts --no-audit --no-fund"
+          "run": "test \"$(npm --version)\" = 11.6.0\nnpm ci --include=dev --ignore-scripts --no-audit --no-fund"
         },
         {
           "run": "npm run test"
@@ -170,7 +170,7 @@
           }
         },
         {
-          "run": "test \"$(npm --version)\" = 11.6.0\nnpm ci --ignore-scripts --no-audit --no-fund"
+          "run": "test \"$(npm --version)\" = 11.6.0\nnpm ci --include=dev --ignore-scripts --no-audit --no-fund"
         },
         {
           "run": "npm run build"

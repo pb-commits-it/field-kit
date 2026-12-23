@@ -10,7 +10,9 @@ from pathlib import Path
 from .binaries import BinaryFailure
 from .clearance import RECEIPT, issue, publication_paths, verify_release
 from .common import InvalidArtifact, canonical
+from .fault_harness import audit_production_switches
 from .name_check import DEFAULT_DENYLIST, check_candidate, check_text
+from .readme_lint import lint_project_readme
 from .recorded import verify
 
 
@@ -37,6 +39,10 @@ def main(argv: list[str] | None = None) -> int:
     name = commands.add_parser("name-check")
     name.add_argument("--denylist", type=Path, default=DEFAULT_DENYLIST)
     name.add_argument("--mode", choices=["content", "candidate"], default="content")
+    fault_audit = commands.add_parser("fault-audit")
+    fault_audit.add_argument("paths", nargs="+", type=Path)
+    readme_cmd = commands.add_parser("readme-lint")
+    readme_cmd.add_argument("readme", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "recorded":
@@ -60,6 +66,28 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 with args.out.open("xb") as stream:
                     stream.write(canonical(receipt))
+        elif args.command == "fault-audit":
+            violations = audit_production_switches(args.paths)
+            if violations:
+                for item in violations:
+                    print(
+                        f"FAIL: {item}. Fix: move fault/mutant injection into tests/ "
+                        "using fieldkit.fault_harness."
+                    )
+                return 1
+            print("PASS")
+            return 0
+        elif args.command == "readme-lint":
+            issues = lint_project_readme(args.readme.read_text(encoding="utf-8"))
+            if issues:
+                for item in issues:
+                    print(
+                        f"FAIL: {item}. Fix: follow templates/README.project.md "
+                        "and remove internal programme jargon."
+                    )
+                return 1
+            print("PASS")
+            return 0
         else:
             text = sys.stdin.read()
             verdict = (

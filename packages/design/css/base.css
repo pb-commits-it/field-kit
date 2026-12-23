@@ -1,7 +1,112 @@
-/* Foundations every field-kit page shares: the focus ring, screen-reader text and the skip link.
-   Low specificity (:where) so a consumer's own rules win without !important. */
+/* Foundations every field-kit page shares: semantic light/dark theme tokens, the focus ring,
+   screen-reader text and the skip link. Low specificity (:where) so a consumer's own rules win
+   without !important. Every colour comes strictly from tokens.css. */
+:root {
+  color-scheme: light dark;
+}
+
+:root,
+[data-theme='light'] {
+  --fk-bg: var(--fk-hub-paper);
+  --fk-surface: var(--fk-hub-paper-2);
+  --fk-surface-2: var(--fk-hub-paper);
+  --fk-fg: var(--fk-hub-ink);
+  --fk-fg-2: var(--fk-hub-text-2);
+  --fk-fg-muted: var(--fk-hub-graphite);
+  --fk-border: var(--fk-hub-rule);
+  --fk-accent-signal: var(--fk-hub-signal);
+  --fk-accent-signal-text: var(--fk-hub-signal-text);
+  --fk-focus-ring: var(--fk-focus-on-light);
+  --fk-client-a-bg: var(--fk-a-paper);
+  --fk-client-a-surface: var(--fk-a-paper-2);
+  --fk-client-a-fg: var(--fk-a-ink);
+  --fk-client-a-accent: var(--fk-a-green);
+  --fk-client-b-bg: var(--fk-b-ground);
+  --fk-client-b-fg: var(--fk-b-ink);
+  --fk-client-b-accent: var(--fk-b-accent);
+  --fk-client-c-bg: var(--fk-c-ground);
+  --fk-client-c-fg: var(--fk-c-ink);
+  --fk-client-c-accent: var(--fk-c-accent);
+  --fk-client-d-bg: var(--fk-d-ground);
+  --fk-client-d-fg: var(--fk-d-ink);
+  --fk-client-d-accent: var(--fk-d-ink);
+  --fk-client-e-bg: var(--fk-e-ground);
+  --fk-client-e-fg: var(--fk-e-ink);
+  --fk-client-e-accent: var(--fk-e-accent-text);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --fk-bg: var(--fk-night-ground);
+    --fk-surface: var(--fk-night-card);
+    --fk-surface-2: var(--fk-night-panel);
+    --fk-fg: var(--fk-night-ink);
+    --fk-fg-2: var(--fk-night-text-2);
+    --fk-fg-muted: var(--fk-night-muted);
+    --fk-border: var(--fk-night-rule);
+    --fk-accent-signal: var(--fk-night-signal);
+    --fk-accent-signal-text: var(--fk-night-signal-text);
+    --fk-focus-ring: var(--fk-focus-on-dark);
+    --fk-client-a-bg: var(--fk-night-ground);
+    --fk-client-a-surface: var(--fk-night-card);
+    --fk-client-a-fg: var(--fk-night-ink);
+    --fk-client-a-accent: var(--fk-night-a-accent);
+    --fk-client-b-bg: var(--fk-night-ground);
+    --fk-client-b-fg: var(--fk-night-ink);
+    --fk-client-b-accent: var(--fk-night-b-accent);
+    --fk-client-c-bg: var(--fk-night-ground);
+    --fk-client-c-fg: var(--fk-night-ink);
+    --fk-client-c-accent: var(--fk-night-c-accent);
+    --fk-client-d-bg: var(--fk-night-ground);
+    --fk-client-d-fg: var(--fk-night-ink);
+    --fk-client-d-accent: var(--fk-night-d-accent);
+    --fk-client-e-bg: var(--fk-night-ground);
+    --fk-client-e-fg: var(--fk-night-ink);
+    --fk-client-e-accent: var(--fk-night-e-accent);
+  }
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --fk-bg: var(--fk-night-ground);
+  --fk-surface: var(--fk-night-card);
+  --fk-surface-2: var(--fk-night-panel);
+  --fk-fg: var(--fk-night-ink);
+  --fk-fg-2: var(--fk-night-text-2);
+  --fk-fg-muted: var(--fk-night-muted);
+  --fk-border: var(--fk-night-rule);
+  --fk-accent-signal: var(--fk-night-signal);
+  --fk-accent-signal-text: var(--fk-night-signal-text);
+  --fk-focus-ring: var(--fk-focus-on-dark);
+  --fk-client-a-bg: var(--fk-night-ground);
+  --fk-client-a-surface: var(--fk-night-card);
+  --fk-client-a-fg: var(--fk-night-ink);
+  --fk-client-a-accent: var(--fk-night-a-accent);
+  --fk-client-b-bg: var(--fk-night-ground);
+  --fk-client-b-fg: var(--fk-night-ink);
+  --fk-client-b-accent: var(--fk-night-b-accent);
+  --fk-client-c-bg: var(--fk-night-ground);
+  --fk-client-c-fg: var(--fk-night-ink);
+  --fk-client-c-accent: var(--fk-night-c-accent);
+  --fk-client-d-bg: var(--fk-night-ground);
+  --fk-client-d-fg: var(--fk-night-ink);
+  --fk-client-d-accent: var(--fk-night-d-accent);
+  --fk-client-e-bg: var(--fk-night-ground);
+  --fk-client-e-fg: var(--fk-night-ink);
+  --fk-client-e-accent: var(--fk-night-e-accent);
+}
+
+:where(html) {
+  background-color: var(--fk-bg);
+  color: var(--fk-fg);
+}
+
 :where(:focus-visible) {
-  outline: var(--fk-focus-width) solid var(--fk-focus-on-light);
+  outline: var(--fk-focus-width) solid var(--fk-focus-ring);
   outline-offset: var(--fk-focus-offset);
   border-radius: var(--fk-focus-radius);
 }

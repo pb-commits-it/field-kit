@@ -66,6 +66,21 @@
   --fk-e-accent: #d2463a;
   --fk-e-accent-text: #c13a2f;
   --fk-e-ground: #f4f6fa;
+  /* colour: night */
+  --fk-night-ground: #0a1834;
+  --fk-night-card: #102247;
+  --fk-night-panel: #172c57;
+  --fk-night-ink: #e9e6dd;
+  --fk-night-text-2: #d2d9e8;
+  --fk-night-muted: #a6b4cf;
+  --fk-night-rule: #6680ad;
+  --fk-night-signal: #ee5c40;
+  --fk-night-signal-text: #ff8a73;
+  --fk-night-a-accent: #6bc9a6;
+  --fk-night-b-accent: #8ab4f8;
+  --fk-night-c-accent: #ff9a52;
+  --fk-night-d-accent: #5fd1d6;
+  --fk-night-e-accent: #8fb2ff;
   /* font */
   --fk-font-hub: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
   --fk-font-mono: 'Martian Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;

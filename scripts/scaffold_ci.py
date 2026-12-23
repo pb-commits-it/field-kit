@@ -15,7 +15,10 @@ def main() -> int:
     try:
         target = args.target.resolve()
         if not (target / ".git").exists():
-            raise ValueError("not a repository")
+            raise ValueError(
+                f"'{target}' is not a Git repository. "
+                "Fix: run 'git init -b main' in the target directory first."
+            )
         required = (
             ["pyproject.toml", "uv.lock"]
             if args.profile == "python"
@@ -23,21 +26,29 @@ def main() -> int:
             if args.profile == "web-static"
             else ["pyproject.toml", "uv.lock", "package.json", "package-lock.json"]
         )
-        if any(not (target / name).is_file() for name in required):
-            raise ValueError("required ecosystem files missing")
+        missing = [name for name in required if not (target / name).is_file()]
+        if missing:
+            raise ValueError(
+                f"required ecosystem files missing for '{args.profile}': {', '.join(missing)}. "
+                "Fix: create the project manifests and lockfiles before scaffolding CI."
+            )
         if (
             args.profile == "python"
             and (target / "package-lock.json").exists()
             or args.profile == "web-static"
             and (target / "uv.lock").exists()
         ):
-            raise ValueError("irrelevant ecosystem lockfile")
+            raise ValueError(
+                f"irrelevant ecosystem lockfile present for profile '{args.profile}'. "
+                "Fix: use profile 'fullstack' or remove the unused ecosystem lockfile."
+            )
         pairs = [(root / f"templates/ci/{args.profile}.yml", target / ".github/workflows/ci.yml")]
         names = [
             "scripts/check_workflows.py",
             "scripts/guardrails.py",
             "scripts/ci_history.py",
             "scripts/install_gitleaks.py",
+            "scripts/maintainer-setup.sh",
             "toolchain/gitleaks.json",
             "python/fieldkit/name_check.py",
             "python/fieldkit/local_checks.py",
@@ -45,6 +56,7 @@ def main() -> int:
             "python/fieldkit/schemas/binaries.v1.json",
             "scripts/setup-guardrail-tools.sh",
             "toolchain/font-requirements.txt",
+            "host-guard.example.toml",
         ]
         if args.profile != "web-static":
             names += [
@@ -81,15 +93,22 @@ def main() -> int:
             )
         for source, destination in pairs:
             if destination.exists() and destination.read_bytes() != source.read_bytes():
-                raise ValueError("existing file differs")
+                rel = destination.relative_to(target)
+                raise ValueError(
+                    f"existing file '{rel}' differs from kit template. "
+                    "Fix: reconcile or upgrade differing files before running scaffold_ci.py."
+                )
         for source, destination in pairs:
             if not destination.exists():
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, destination)
         print("PASS")
         return 0
-    except (OSError, ValueError):
-        print("FAIL")
+    except (OSError, ValueError) as error:
+        msg = str(error)
+        if "Fix:" not in msg:
+            msg = f"{msg}. Fix: verify target directory permissions and required lockfiles."
+        print(f"FAIL: {msg}")
         return 1
 
 

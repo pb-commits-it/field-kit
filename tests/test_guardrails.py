@@ -40,6 +40,12 @@ def repository(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
         capture_output=True,
     )
     subprocess.run(
+        [str(ROOT / "scripts/maintainer-setup.sh"), "--no-sign", str(repo)],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
         ["git", "config", "fieldkit.chainedHooksPath", str(home / ".config/git/base-hooks")],
         cwd=repo,
         env=env,

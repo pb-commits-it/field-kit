@@ -162,7 +162,7 @@
           }
         },
         {
-          "run": "npm ci --ignore-scripts --no-audit --no-fund\nnpm run test"
+          "run": "npm ci --include=dev --ignore-scripts --no-audit --no-fund\nnpm run test"
         }
       ],
       "needs": [

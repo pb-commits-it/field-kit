@@ -229,6 +229,12 @@ def test_installer_records_inherited_hook_path_only_in_private_configuration(tmp
     assert run(repo, env, "git", "init", "-b", "main").returncode == 0
     result = run(repo, env, str(ROOT / "scripts/install-guardrails.sh"), str(repo))
     assert result.returncode == 0, result.stdout
+    assert (
+        run(repo, env, "git", "config", "--local", "--get", "fieldkit.chainedHooksPath").returncode
+        != 0
+    )
+    maint = run(repo, env, str(ROOT / "scripts/maintainer-setup.sh"), "--no-sign", str(repo))
+    assert maint.returncode == 0, maint.stdout
     assert run(
         repo, env, "git", "config", "--local", "--get", "fieldkit.chainedHooksPath"
     ).stdout.strip() == str(directory)
