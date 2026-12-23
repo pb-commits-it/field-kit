@@ -7,7 +7,7 @@ name = "field-kit"
 version = "0.1.0"
 description = "Shared evidence, synthetic fixtures and repository controls for fictional engagements"
 requires-python = ">=3.12,<3.14"
-dependencies = ["jsonschema==4.26.0", "cryptography==51.0.1", "PyYAML==6.0.5", "fonttools==4.61.1", "brotli==1.2.0"]
+dependencies = ["jsonschema==4.26.0", "cryptography==51.0.1", "PyYAML==6.0.5", "fonttools==4.61.1", "brotli==1.2.1"]
 
 [project.scripts]
 field-kit = "fieldkit.cli:main"

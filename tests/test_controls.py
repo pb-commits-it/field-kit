@@ -71,14 +71,23 @@ def test_workflow_policy_fails_nonzero(tmp_path: Path, violation: str) -> None:
         "permissions: read-all\n" if violation == "yaml-ambiguity" else json.dumps(workflow)
     )
     result = command("check_workflows.py", str(tmp_path))
-    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert result.returncode != 0 and result.stdout.startswith("FAIL:") and "Fix:" in result.stdout
 
 
 def test_workflow_policy_accepts_all_profiles(tmp_path: Path) -> None:
     folder = tmp_path / ".github/workflows"
     folder.mkdir(parents=True)
     for profile in ["python", "web-static", "fullstack"]:
-        (folder / "ci.yml").write_text((ROOT / f"templates/ci/{profile}.yml").read_text())
+        raw = (ROOT / f"templates/ci/{profile}.yml").read_text()
+        doc = json.loads(raw)
+        assert "security" in doc["jobs"], f"{profile}.yml missing security job"
+        sec_steps = "\n".join(s.get("run", "") for s in doc["jobs"]["security"]["steps"])
+        assert "gitleaks" in sec_steps
+        if profile != "web-static":
+            assert "pip-audit" in sec_steps
+        if profile != "python":
+            assert "npm audit --omit=dev --audit-level=high" in sec_steps
+        (folder / "ci.yml").write_text(raw)
         assert command("check_workflows.py", str(tmp_path)).returncode == 0
 
 
@@ -220,7 +229,7 @@ def test_runtime_mismatch_is_nonzero(tmp_path: Path) -> None:
     path = tmp_path / "wrong-runtime.json"
     path.write_text(json.dumps(pin))
     result = command("check_runtime.py", "--pin", str(path))
-    assert result.returncode != 0 and result.stdout.strip() == "FAIL"
+    assert result.returncode != 0 and result.stdout.startswith("FAIL:") and "Fix:" in result.stdout
 
 
 def test_other_check_entrypoints_fail_nonzero(tmp_path: Path) -> None:

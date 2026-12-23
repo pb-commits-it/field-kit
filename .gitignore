@@ -13,3 +13,5 @@ coverage/
 .DS_Store
 .venv313/
 .env
+host-guard.local.toml
+

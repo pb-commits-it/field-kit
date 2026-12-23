@@ -11,7 +11,7 @@ It is plain CSS, SVG and small typed TypeScript functions that return markup, so
 | `tokens/tokens.json` | The one source for every token: palettes (the hub, client A in full, clients B to E lighter), the declared colour pairings, type, spacing, layout and the focus ring. |
 | `css/tokens.css`, `src/tokens.ts` | The same tokens as CSS custom properties (`--fk-…`) and as typed constants, both written from the JSON by `npm run tokens`. |
 | `css/fonts.css`, `fonts/` | Five self-hosted, subset OFL faces with their licences and `fonts/SOURCES.json`. |
-| `css/base.css` | Focus ring, screen-reader text and the skip link. |
+| `css/base.css` | Semantic light/dark theme properties (`prefers-color-scheme: dark` and `[data-theme="dark"]` / `[data-theme="light"]`), focus ring, screen-reader text and the skip link. |
 | `css/plate.css`, `src/plate.ts` | The plate, for the kit's `<field-demo-label>` element and its plain-markup fallback. |
 | `css/hub-bar.css`, `src/hub-bar.ts` | The hub bar: the field mark, a crumbs slot, the plate and a links slot. |
 | `src/marks.ts`, `svg/` | The vernier mark, wordmarks, client marks and lockups, as SVG strings and as standalone files. |
@@ -20,10 +20,10 @@ It is plain CSS, SVG and small typed TypeScript functions that return markup, so
 ## Use it
 
 ```sh
-npm ci            # installs the pinned tools and compiles dist/ (the prepare script)
+npm ci --include=dev   # installs the pinned tools and compiles dist/ (the prepare script)
 ```
 
-Import `css/index.css` for everything in order, or concatenate `tokens.css`, `fonts.css`, `base.css`, `plate.css` and `hub-bar.css`. The font URLs in `fonts.css` are relative to `css/`; a build that inlines the CSS rewrites them to wherever it serves `fonts/`.
+Import `css/index.css` for everything in order, or concatenate `tokens.css`, `fonts.css`, `base.css`, `plate.css` and `hub-bar.css`. `base.css` sets `color-scheme: light dark` and switches `--fk-bg`, `--fk-surface`, `--fk-fg`, `--fk-fg-2`, `--fk-fg-muted`, `--fk-border`, `--fk-accent-signal`, `--fk-focus-ring` and `--fk-client-*-bg/fg/accent` to the cyanotype-night (`night.*`) tokens under `@media (prefers-color-scheme: dark)` and `[data-theme="dark"]` (while `[data-theme="light"]` forces the light palette). The font URLs in `fonts.css` are relative to `css/`; a build that inlines the CSS rewrites them to wherever it serves `fonts/`.
 
 ```ts
 import { hubBarHTML, plateHTML, clientMarkSVG, color } from '@field-kit/design';

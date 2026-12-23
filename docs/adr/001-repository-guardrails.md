@@ -1,6 +1,6 @@
 # Repository guardrails
 
-The shared kit installs local identity settings and three hooks. Each hook invokes the configured preceding hook first. Message bytes are preserved before that invocation, then checked afterward, so a preceding hook cannot convert a prohibited original into an accepted message.
+The shared kit separates file installation (`scripts/install-guardrails.sh`) from maintainer Git configuration (`scripts/maintainer-setup.sh`). Normal setup (`scripts/setup.sh`) and file installation never alter a clone's Git identity, commit signing, or `core.hooksPath`. When a maintainer explicitly runs `scripts/maintainer-setup.sh`, it configures repo-local identity, SSH commit signing, and the three `.githooks/` hooks, invoking any configured preceding hook first. Message bytes are preserved before that invocation, then checked afterward, so a preceding hook cannot convert a prohibited original into an accepted message.
 
 The push check walks every commit in each pushed range, including intermediate snapshots, and runs the secret scanner. Names are checked against an owner-controlled external policy, never shipped in the repository. Missing, unreadable and empty policies fail closed. The checker returns a decision without disclosing matches. Binary files require a reviewed textual projection; the font-only field.binaries.v1 contract in ADR 008 is the first supported kind. Undecodable or unlisted files are never treated as cleared.
 
