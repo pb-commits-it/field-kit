@@ -377,7 +377,7 @@ def test_tag_history_checks_annotation_via_ref_name(repository):
         "--ref",
         "refs/tags/v0.1.0",
     )
-    assert result.returncode != 0
+    assert result.returncode != 0 and "tag identity" in result.stdout
 
 
 def test_public_history_handles_technical_prose_and_reports_unsupported_binary(repository):

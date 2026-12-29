@@ -308,9 +308,59 @@ def test_scaffold_selects_only_relevant_locks(tmp_path: Path, profile: str) -> N
     planted_res = command("scaffold_ci.py", profile, str(tmp_path))
     assert planted_res.returncode != 0
     assert planted_res.stdout.startswith("FAIL:") and "Fix:" in planted_res.stdout
+    assert "hosted GitHub Actions workflow" in planted_res.stdout
+
+    planted.unlink()
+    readme_in_workflows = tmp_path / ".github/workflows/README.md"
+    readme_in_workflows.write_text("not a workflow\n")
+    non_yaml_res = command("scaffold_ci.py", profile, str(tmp_path))
+    assert non_yaml_res.returncode != 0
+    assert non_yaml_res.stdout.startswith("FAIL:") and "Fix:" in non_yaml_res.stdout
+    assert "hosted GitHub Actions workflow" in non_yaml_res.stdout
 
 
-@pytest.mark.parametrize("kind", ["workflow-file", "workflows-dir", "github-dir"])
+def test_workflow_policy_rejects_missing_and_non_directory_root(tmp_path: Path) -> None:
+    missing = tmp_path / "missing-repo"
+    missing_res = command("check_workflows.py", str(missing))
+    assert missing_res.returncode != 0
+    assert missing_res.stdout.startswith("FAIL:") and "Fix:" in missing_res.stdout
+    assert "not a directory" in missing_res.stdout
+
+    regular_file = tmp_path / "not-a-directory.txt"
+    regular_file.write_text("hello\n")
+    file_res = command("check_workflows.py", str(regular_file))
+    assert file_res.returncode != 0
+    assert file_res.stdout.startswith("FAIL:") and "Fix:" in file_res.stdout
+    assert "not a directory" in file_res.stdout
+
+
+def test_workflow_policy_and_scaffold_fail_closed_on_unreadable_workflows_dir(
+    tmp_path: Path,
+) -> None:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root user bypasses chmod 000 permission checks")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "pyproject.toml").write_text("{}\n")
+    (tmp_path / "uv.lock").write_text("{}\n")
+    workflows = tmp_path / ".github/workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text(_sample_sha_pinned_workflow())
+    workflows.chmod(0o000)
+    try:
+        check_res = command("check_workflows.py", str(tmp_path))
+        assert check_res.returncode != 0
+        assert check_res.stdout.startswith("FAIL:") and "Fix:" in check_res.stdout
+
+        scaffold_res = command("scaffold_ci.py", "python", str(tmp_path))
+        assert scaffold_res.returncode != 0
+        assert scaffold_res.stdout.startswith("FAIL:") and "Fix:" in scaffold_res.stdout
+    finally:
+        workflows.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    "kind", ["workflow-file", "nested-dir-symlink", "workflows-dir", "github-dir"]
+)
 def test_workflow_policy_rejects_symlink_paths(tmp_path: Path, kind: str) -> None:
     if kind == "workflow-file":
         folder = tmp_path / ".github/workflows"
@@ -318,6 +368,12 @@ def test_workflow_policy_rejects_symlink_paths(tmp_path: Path, kind: str) -> Non
         target = tmp_path / "workflow.json"
         target.write_text(_sample_sha_pinned_workflow())
         (folder / "ci.yml").symlink_to(target)
+    elif kind == "nested-dir-symlink":
+        folder = tmp_path / ".github/workflows"
+        folder.mkdir(parents=True)
+        actual = tmp_path / "actual-subdir"
+        actual.mkdir()
+        (folder / "linked-subdir").symlink_to(actual, target_is_directory=True)
     elif kind == "workflows-dir":
         (tmp_path / ".github").mkdir()
         actual = tmp_path / "actual-workflows"

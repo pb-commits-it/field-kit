@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -196,9 +197,7 @@ def test_nginx_existing_field_include_can_use_os_ancestor_alias(fixture, tmp_pat
 
 
 def test_deploy_docs_and_fixtures_neutral() -> None:
-    co_tenant = "arc" + "ade"
-    legacy_ver = "1." + "18"
-    for rel in ("templates/deploy/README.md", "tests/test_deploy.py"):
-        text = (ROOT / rel).read_text(encoding="utf-8")
-        assert co_tenant not in text.lower(), f"{rel} still mentions co-tenant route"
-        assert legacy_ver not in text, f"{rel} still discloses specific legacy nginx version"
+    readme = (ROOT / "templates/deploy/README.md").read_text(encoding="utf-8")
+    assert set(re.findall(r"(?i)\bnginx (\d+(?:\.\d+)+)", readme)) <= {"1.19.5"}
+    assert "verify existing host and SNI routes" in readme
+    assert "older nginx releases without -e" in readme

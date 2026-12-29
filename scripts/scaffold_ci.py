@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Install only the chosen local verification and guardrail profile (zero GitHub Actions workflows)."""
 
+from __future__ import annotations
+
 import argparse
 import shutil
 from pathlib import Path
+
+from check_workflows import check_with_reason as check_zero_workflows
 
 
 def main() -> int:
@@ -42,28 +46,9 @@ def main() -> int:
                 f"irrelevant ecosystem lockfile present for profile '{args.profile}'. "
                 "Fix: use profile 'fullstack' or remove the unused ecosystem lockfile."
             )
-        github_dir = target / ".github"
-        workflows_dir = github_dir / "workflows"
-        if github_dir.is_symlink() or workflows_dir.is_symlink():
-            raise ValueError(
-                "symlink found in .github/workflows path. "
-                "Fix: remove workflow symlinks; hosted GitHub Actions is permanently disabled."
-            )
-        if workflows_dir.exists() and not workflows_dir.is_dir():
-            raise ValueError(
-                ".github/workflows is not a directory. "
-                "Fix: remove .github/workflows; hosted GitHub Actions is permanently disabled."
-            )
-        if workflows_dir.is_dir():
-            for entry in sorted(workflows_dir.rglob("*")):
-                if entry.is_symlink() or (
-                    not entry.is_dir() and entry.suffix.lower() in {".yml", ".yaml"}
-                ):
-                    rel = entry.relative_to(target).as_posix()
-                    raise ValueError(
-                        f"hosted GitHub Actions workflow '{rel}' is present. "
-                        "Fix: remove all files under .github/workflows/; hosted GitHub Actions is permanently disabled."
-                    )
+        ok, reason = check_zero_workflows(target)
+        if not ok:
+            raise ValueError(reason)
         pairs: list[tuple[Path, Path]] = []
         names = [
             "scripts/check_workflows.py",

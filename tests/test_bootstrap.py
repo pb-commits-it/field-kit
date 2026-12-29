@@ -135,13 +135,11 @@ def test_bootstrap_missing_license_and_publication_approval_exit_nonzero(bootstr
         assert result.returncode != 0 and result.stdout.startswith("FAIL")
     assert not (tmp_path / "new").exists()
 
-    owner_first_name = "Pa" + "ul"
     with pytest.raises(ValueError) as exc_info:
         bootstrap.prepare(tmp_path / "missing-license", None)
-    assert "repository owner" in str(exc_info.value)
-    assert owner_first_name not in str(exc_info.value)
-    assert owner_first_name not in (ROOT / "scripts/bootstrap_repo.py").read_text(encoding="utf-8")
-    assert owner_first_name not in (ROOT / "tests/test_guardrails.py").read_text(encoding="utf-8")
+    assert str(exc_info.value) == "repository owner must select a license before preparing main"
+    guardrails_test = (ROOT / "tests/test_guardrails.py").read_text(encoding="utf-8")
+    assert '("Example Maintainer", IDENTITY, True, True, True)' in guardrails_test
 
 
 @pytest.fixture

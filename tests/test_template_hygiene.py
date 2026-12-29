@@ -310,7 +310,7 @@ def test_maintainer_setup_requires_explicit_signing_key_and_neutral_copy(tmp_pat
     src = maint_script.read_text(encoding="utf-8")
     assert "${HOME}/.ssh/id_" not in src
     assert ".ssh/id_" not in src
-    assert ("fl" + "eet") not in src.lower()
+    assert "point global core.hooksPath to a separate global hooks directory instead." in src
 
     help_res = subprocess.run(
         [str(maint_script), "--help"], capture_output=True, text=True, check=False
@@ -364,8 +364,7 @@ def test_maintainer_setup_requires_explicit_signing_key_and_neutral_copy(tmp_pat
     out = self_chain.stdout + self_chain.stderr
     assert self_chain.returncode != 0
     assert "FAIL:" in out and "Fix:" in out
-    assert ("fl" + "eet") not in out.lower()
-    assert "separate global hooks directory" in out
+    assert "point global core.hooksPath to a separate global hooks directory instead." in out
 
 
 @pytest.mark.parametrize("uv_ver", ["0.9.26", "0.9.30", "0.10.0", "0.10.10"])
@@ -765,12 +764,21 @@ def test_readme_lint_gate_codes_non_enumerating_and_external_policy(tmp_path: Pa
         )
 
     policy = tmp_path / "extra-terms.txt"
-    policy.write_text("# owner-managed synthetic policy\nBlockedTokenQuasar\n", encoding="utf-8")
+    policy.write_text(
+        "# owner-managed synthetic policy\nBlockedTokenQuasar\nBlocked Phrase Quasar\n",
+        encoding="utf-8",
+    )
     assert lint_project_readme(rendered, extra_terms=policy) == []
 
     policy_errs = lint_project_readme(rendered + "\nBlockedTokenQuasar\n", extra_terms=policy)
     assert any("internal_jargon" in e for e in policy_errs)
     assert all("BlockedTokenQuasar" not in e for e in policy_errs)
+
+    wrapped_errs = lint_project_readme(
+        rendered + "\nNotes for Blocked Phrase\nQuasar teams.\n", extra_terms=policy
+    )
+    assert any("internal_jargon" in e for e in wrapped_errs)
+    assert all(token not in e for e in wrapped_errs for token in ("Blocked", "Phrase", "Quasar"))
 
     with pytest.raises(ValueError):
         lint_project_readme(rendered, extra_terms=tmp_path / "absent-policy.txt")
@@ -816,6 +824,28 @@ def test_readme_lint_gate_codes_non_enumerating_and_external_policy(tmp_path: Pa
     assert "FAIL:" in bad_cli.stdout
     assert "BlockedTokenQuasar" not in bad_cli.stdout + bad_cli.stderr
 
+    wrapped_file = tmp_path / "README-wrapped.md"
+    wrapped_file.write_text(
+        rendered + "\nNotes for Blocked Phrase\nQuasar teams.\n", encoding="utf-8"
+    )
+    wrapped_cli = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "fieldkit.cli",
+            "readme-lint",
+            str(wrapped_file),
+            "--extra-terms",
+            str(policy),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert wrapped_cli.returncode == 1
+    assert "FAIL:" in wrapped_cli.stdout
+    for token in ("Blocked", "Phrase", "Quasar"):
+        assert token not in wrapped_cli.stdout + wrapped_cli.stderr
+
     missing_cli = subprocess.run(
         [
             sys.executable,
@@ -851,13 +881,13 @@ def test_no_internal_programme_references_in_docs_or_code() -> None:
     ]
     banned = [
         re.compile(r"(?i)\bprojects?\s+#?\d+\b"),
-        re.compile(r"(?i)\bp07/"),
+        re.compile(r"(?i)\bp\d{2}/"),
         re.compile(r"(?i)\bplatform(?:'s\s+pinned)?\s+ADR\b"),
-        re.compile(r"(?i)\bADR\s*0?10\b"),
-        re.compile(r"\bN-01\b"),
+        re.compile(r"(?i)\bADR\s+\d+\s*§"),
+        re.compile(r"\bN-\d{2}\b"),
         re.compile(r"(?i)Engagement\s+[A-E]\b"),
         re.compile(r"(?i)\bClients?\s+[A-E]\b"),
-        re.compile(r"(?i)platform operations decision"),
+        re.compile(r"(?i)\bplatform\s+operations\b"),
     ]
     hits: list[str] = []
     for path in targets:
@@ -868,8 +898,8 @@ def test_no_internal_programme_references_in_docs_or_code() -> None:
                 if pat.search(line):
                     hits.append(f"{rel}:{lineno}: matched {pat.pattern}")
     adr_102 = (ROOT / "docs/adr/102-session-authority.md").read_text(encoding="utf-8")
-    if "(ADR 005)" in adr_102:
-        hits.append("docs/adr/102-session-authority.md: matched (ADR 005)")
+    if re.search(r"\(ADR\s+\d+\)", adr_102):
+        hits.append("docs/adr/102-session-authority.md: matched parenthetical ADR reference")
     assert hits == [], "Internal programme references remain:\n" + "\n".join(hits)
 
 

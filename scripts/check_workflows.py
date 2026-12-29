@@ -4,50 +4,80 @@
 from __future__ import annotations
 
 import argparse
+import os
+import stat
 from pathlib import Path
 
 
+def _raise(error: OSError) -> None:
+    raise error
+
+
 def check_with_reason(root: Path) -> tuple[bool, str]:
-    root = root.resolve()
-    github_dir = root / ".github"
-    workflows_dir = github_dir / "workflows"
     try:
-        if github_dir.is_symlink():
+        resolved = root.resolve()
+        if not resolved.is_dir():
+            return False, f"{root}: not a directory. Fix: pass the repository root."
+        github_dir = resolved / ".github"
+        try:
+            github_stat = os.lstat(github_dir)
+        except FileNotFoundError:
+            return True, ""
+        if stat.S_ISLNK(github_stat.st_mode):
             return (
                 False,
                 ".github: symlink in .github/workflows path. "
                 "Fix: remove workflow symlinks and keep .github/workflows free of hosted GitHub Actions files.",
             )
-        if workflows_dir.is_symlink():
+        if not stat.S_ISDIR(github_stat.st_mode):
+            return True, ""
+        workflows_dir = github_dir / "workflows"
+        try:
+            workflows_stat = os.lstat(workflows_dir)
+        except FileNotFoundError:
+            return True, ""
+        if stat.S_ISLNK(workflows_stat.st_mode):
             return (
                 False,
                 ".github/workflows: symlink in .github/workflows path. "
                 "Fix: remove workflow symlinks and keep .github/workflows free of hosted GitHub Actions files.",
             )
-        if not workflows_dir.exists():
-            return True, ""
-        if not workflows_dir.is_dir():
+        if not stat.S_ISDIR(workflows_stat.st_mode):
             return (
                 False,
                 ".github/workflows: expected absent or empty directory. "
                 "Fix: remove .github/workflows; hosted GitHub Actions is permanently disabled.",
             )
         found_files: list[str] = []
-        for entry in sorted(workflows_dir.rglob("*")):
-            rel = entry.relative_to(root).as_posix()
-            if entry.is_symlink():
-                return (
-                    False,
-                    f"{rel}: symlink in .github/workflows path. "
-                    "Fix: remove workflow symlinks and keep .github/workflows free of hosted GitHub Actions files.",
-                )
-            if not entry.is_dir():
+        for dirpath, dirnames, filenames in os.walk(
+            workflows_dir, onerror=_raise, followlinks=False
+        ):
+            current = Path(dirpath)
+            dirnames.sort()
+            for name in dirnames:
+                entry = current / name
+                if stat.S_ISLNK(os.lstat(entry).st_mode):
+                    rel = entry.relative_to(resolved).as_posix()
+                    return (
+                        False,
+                        f"{rel}: symlink in .github/workflows path. "
+                        "Fix: remove workflow symlinks and keep .github/workflows free of hosted GitHub Actions files.",
+                    )
+            for name in sorted(filenames):
+                entry = current / name
+                rel = entry.relative_to(resolved).as_posix()
+                if stat.S_ISLNK(os.lstat(entry).st_mode):
+                    return (
+                        False,
+                        f"{rel}: symlink in .github/workflows path. "
+                        "Fix: remove workflow symlinks and keep .github/workflows free of hosted GitHub Actions files.",
+                    )
                 found_files.append(rel)
         if found_files:
-            listed = ", ".join(found_files)
+            listed = ", ".join(sorted(found_files))
             return (
                 False,
-                f"tracked GitHub Actions workflow(s) found under .github/workflows: {listed}. "
+                f"hosted GitHub Actions workflow file(s) found under .github/workflows: {listed}. "
                 "Fix: remove all files under .github/workflows/; hosted GitHub Actions is permanently disabled "
                 "and checks run locally via scripts/verify.sh.",
             )

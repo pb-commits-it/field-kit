@@ -50,11 +50,20 @@ def lint_project_readme(text: str, *, extra_terms: Path | None = None) -> list[s
     if not _HEADING_LIMITS_RE.search(text):
         errors.append("limits_section: include an honest '## Limits' section")
 
+    line_matched_external = False
     for lineno, line in enumerate(text.splitlines(), 1):
         for label, pattern in BANNED_JARGON_PATTERNS:
             if pattern.search(line):
                 errors.append(f"internal_jargon:{lineno}: found {label}")
         if extra_terms is not None and not check_text(line, extra_terms):
+            line_matched_external = True
             errors.append(f"internal_jargon:{lineno}: matched external policy term")
+
+    if (
+        extra_terms is not None
+        and not line_matched_external
+        and not check_text(" ".join(text.split()), extra_terms)
+    ):
+        errors.append("internal_jargon:0: matched external policy term")
 
     return errors
