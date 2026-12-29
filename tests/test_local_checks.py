@@ -173,7 +173,7 @@ def test_destination_ref_is_checked_without_exposing_local_branch_name(repositor
         assert "PrivateSetupQuasar" not in result.stdout + result.stderr
 
 
-def test_ci_generic_attribution_checks_do_not_read_local_terms(repository):
+def test_non_private_generic_attribution_checks_do_not_read_local_terms(repository):
     repo, env, _ = repository
     commit(repo, env)
     policies = Path(env["HOME"]) / ".config/field-deployment"

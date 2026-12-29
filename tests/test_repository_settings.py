@@ -35,10 +35,8 @@ def controls():
         "projects",
         "scanning",
         "protection",
-        "token",
-        "approve",
-        "outside",
-        "unsupported",
+        "actions-enabled",
+        "actions-refused",
     ],
 )
 def test_settings_apply_exact_documented_fields_read_back_and_stop(
@@ -60,13 +58,7 @@ def test_settings_apply_exact_documented_fields_read_back_and_stop(
                 "secret_scanning_push_protection": {"status": "enabled"},
             },
         },
-        endpoint + "/actions/permissions/workflow": {
-            "default_workflow_permissions": "read",
-            "can_approve_pull_request_reviews": False,
-        },
-        endpoint + "/actions/permissions/fork-pr-contributor-approval": {
-            "approval_policy": "all_external_contributors"
-        },
+        endpoint + "/actions/permissions": {"enabled": False},
     }
 
     def gh(*args, body=None):
@@ -78,7 +70,7 @@ def test_settings_apply_exact_documented_fields_read_back_and_stop(
         if "--method" in args:
             assert args[2] == ("PATCH" if args[3] == endpoint else "PUT")
             assert body == expected[args[3]]
-            if failure == "unsupported" and args[3].endswith("fork-pr-contributor-approval"):
+            if failure == "actions-refused" and args[3].endswith("/actions/permissions"):
                 raise ValueError("API operation failed")
             stored[args[3]] = deepcopy(body)
             return None
@@ -103,13 +95,8 @@ def test_settings_apply_exact_documented_fields_read_back_and_stop(
                 "secret_scanning" if failure == "scanning" else "secret_scanning_push_protection"
             )
             result["security_and_analysis"][field]["status"] = "disabled"
-        if target.endswith("/workflow"):
-            if failure == "token":
-                result["default_workflow_permissions"] = "write"
-            if failure == "approve":
-                result["can_approve_pull_request_reviews"] = True
-        if failure == "outside" and target.endswith("fork-pr-contributor-approval"):
-            result["approval_policy"] = "first_time_contributors"
+        if failure == "actions-enabled" and target.endswith("/actions/permissions"):
+            result["enabled"] = True
         return result
 
     monkeypatch.setattr(controls, "gh", gh)
@@ -124,7 +111,9 @@ def test_settings_apply_exact_documented_fields_read_back_and_stop(
     else:
         controls.apply_settings(repo, tmp_path)
         assert list(stored) == list(expected)
-        assert len(list(tmp_path.glob("settings-*.json"))) == 3
+        assert len(list(tmp_path.glob("settings-*.json"))) == 2
+        assert (tmp_path / "settings-actions.json").is_file()
+        assert not any("/actions/permissions/workflow" in str(c) for c in calls)
         for target, wanted in expected.items():
             index = next(i for i, c in enumerate(calls) if "--method" in c and c[3] == target)
             assert calls[index + 1] == ("api", target)
@@ -180,17 +169,20 @@ def test_api_refusal_status_comes_from_the_error_body_when_stderr_has_no_code(
         assert unknown.value.status is None
 
 
-def test_private_fork_approval_refusal_without_stderr_code_is_recorded(
-    controls, monkeypatch, tmp_path
-):
-    """The shape GitHub returned for a new private repository: fork approval refused."""
+def test_private_security_refusal_without_stderr_code_is_recorded(controls, monkeypatch, tmp_path):
+    """The shape GitHub returned for a new private repository: security_and_analysis refused."""
     api = FakeGitHub(controls)
     original = api.__call__
     real_gh = controls.gh
 
     def gh(*args, body=None):
-        if "--method" in args and args[3].endswith("fork-pr-contributor-approval"):
-            return real_gh("api", "--method", "PUT", args[3])
+        if (
+            "--method" in args
+            and args[3] == api.endpoint
+            and isinstance(body, dict)
+            and "security_and_analysis" in body
+        ):
+            return real_gh("api", "--method", "PATCH", args[3])
         return original(*args, body=body)
 
     executable = tmp_path / "bin/gh"
@@ -198,15 +190,16 @@ def test_private_fork_approval_refusal_without_stderr_code_is_recorded(
     executable.write_text(
         "#!/bin/sh\n"
         'echo \'{"message":"Validation Failed","status":"422"}\'\n'
-        "echo 'gh: Fork PR approval is not allowed for private repositories. (Validation Failed)' >&2\n"
+        "echo 'gh: Secret scanning is not allowed for private repositories. (Validation Failed)' >&2\n"
         "exit 1\n"
     )
     executable.chmod(0o755)
     monkeypatch.setenv("PATH", f"{executable.parent}:{os.environ['PATH']}")
     monkeypatch.setattr(controls, "gh", gh)
     results = controls.apply_settings(api.repo, tmp_path / "evidence", private=True)
-    assert results["settings-fork-approval.json"] == "unavailable_while_private"
-    saved = json.loads((tmp_path / "evidence/settings-fork-approval.json").read_text())
+    assert results["settings-security.json"] == "unavailable_while_private"
+    assert results["settings-actions.json"] == "applied"
+    saved = json.loads((tmp_path / "evidence/settings-security.json").read_text())
     assert saved == {"unavailable_while_private": True, "http_status": 422}
 
 
@@ -218,8 +211,8 @@ def test_private_fork_approval_refusal_without_stderr_code_is_recorded(
         "security-ignored",
         "public-repository",
         "core-drift",
-        "token-drift",
-        "workflow-refused",
+        "actions-drift",
+        "actions-refused",
         "security-server-error",
         "public-mode-refusal",
     ],
@@ -237,13 +230,14 @@ def test_private_settings_record_withheld_controls_and_stop_on_anything_else(
             if args[3] == endpoint and "security_and_analysis" in body:
                 api.stored.setdefault(endpoint, {}).update(deepcopy(body))
                 return None
-            if args[3].endswith("fork-pr-contributor-approval"):
-                api.stored[args[3]] = deepcopy(body)
-                return None
         if "--method" in args and scenario == "security-ignored":
             if args[3] == endpoint and "security_and_analysis" in body:
                 return None
-        if "--method" in args and scenario == "workflow-refused" and args[3].endswith("/workflow"):
+        if (
+            "--method" in args
+            and scenario == "actions-refused"
+            and args[3].endswith("/actions/permissions")
+        ):
             raise controls.ApiError(403)
         if "--method" in args and scenario == "security-server-error":
             if args[3] == endpoint and "security_and_analysis" in body:
@@ -252,8 +246,8 @@ def test_private_settings_record_withheld_controls_and_stop_on_anything_else(
         if "--method" not in args and len(args) == 2:
             if scenario == "core-drift" and args[1] == endpoint:
                 result["allow_squash_merge"] = True
-            if scenario == "token-drift" and args[1].endswith("/workflow"):
-                result["default_workflow_permissions"] = "write"
+            if scenario == "actions-drift" and args[1].endswith("/actions/permissions"):
+                result["enabled"] = True
         return result
 
     monkeypatch.setattr(controls, "gh", gh)
@@ -266,8 +260,8 @@ def test_private_settings_record_withheld_controls_and_stop_on_anything_else(
     if scenario in {
         "public-repository",
         "core-drift",
-        "token-drift",
-        "workflow-refused",
+        "actions-drift",
+        "actions-refused",
         "security-server-error",
     }:
         with pytest.raises(ValueError):
@@ -280,19 +274,17 @@ def test_private_settings_record_withheld_controls_and_stop_on_anything_else(
     assert set(saved) == {
         "settings-repository.json",
         "settings-security.json",
-        "settings-workflow.json",
-        "settings-fork-approval.json",
+        "settings-actions.json",
     }
     assert results["settings-repository.json"] == "applied"
-    assert results["settings-workflow.json"] == "applied"
+    assert results["settings-actions.json"] == "applied"
     assert saved["settings-repository.json"]["allow_squash_merge"] is False
-    assert saved["settings-workflow.json"]["default_workflow_permissions"] == "read"
+    assert saved["settings-actions.json"]["enabled"] is False
     if scenario == "all-available":
         assert set(results.values()) == {"applied"}
     else:
         assert results["settings-security.json"] == "unavailable_while_private"
     if scenario == "withheld":
-        assert results["settings-fork-approval.json"] == "unavailable_while_private"
         assert saved["settings-security.json"] == {
             "unavailable_while_private": True,
             "http_status": 422,

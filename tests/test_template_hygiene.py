@@ -185,13 +185,13 @@ def test_install_guardrails_leaves_identity_and_hooks_untouched_until_maintainer
     git_cfg_dir = home / ".config/git"
     ssh_dir.mkdir(parents=True)
     git_cfg_dir.mkdir(parents=True)
-    pub_key = ssh_dir / "id_ed25519_personal_signing.pub"
+    pub_key = ssh_dir / "test_signing_key.pub"
     signers = git_cfg_dir / "allowed_signers"
     pub_key.write_text("synthetic-signing-pub-placeholder\n", encoding="utf-8")
     signers.write_text("synthetic-allowed-signers-placeholder\n", encoding="utf-8")
 
     global_cfg = tmp_path / "global.gitconfig"
-    preceding_hooks = tmp_path / "fleet-hooks"
+    preceding_hooks = tmp_path / "global-hooks"
     preceding_hooks.mkdir()
     env = {
         "PATH": os.environ["PATH"],
@@ -235,7 +235,7 @@ def test_install_guardrails_leaves_identity_and_hooks_untouched_until_maintainer
     assert maint_script.is_file(), "scripts/maintainer-setup.sh is missing"
     global_before = global_cfg.read_bytes()
     maint_res = subprocess.run(
-        [str(maint_script), str(target)],
+        [str(maint_script), str(target), "--signing-key", str(pub_key)],
         cwd=target,
         env=env,
         capture_output=True,
@@ -262,10 +262,39 @@ def test_install_guardrails_leaves_identity_and_hooks_untouched_until_maintainer
     assert _local_get("core.hooksPath") == ".githooks"
     assert _local_get("fieldkit.chainedHooksPath") == str(preceding_hooks.resolve())
 
-    # 3. Missing signing key without --no-sign fails closed with cause + fix.
+    # 2b. FIELD_SIGNING_KEY environment variable also works without --signing-key.
+    subprocess.run(
+        ["git", "-C", str(target), "config", "--local", "--unset", "user.signingkey"],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    env_maint = subprocess.run(
+        [str(maint_script), str(target)],
+        cwd=target,
+        env={**env, "FIELD_SIGNING_KEY": str(pub_key)},
+        capture_output=True,
+        text=True,
+    )
+    assert env_maint.returncode == 0, env_maint.stdout + env_maint.stderr
+    assert _local_get("user.signingkey") == str(pub_key)
+
+    # 3. Unset signing key (neither --signing-key nor FIELD_SIGNING_KEY nor --no-sign) fails closed.
+    unset_maint = subprocess.run(
+        [str(maint_script), str(target)],
+        cwd=target,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    unset_combined = unset_maint.stdout + unset_maint.stderr
+    assert unset_maint.returncode != 0
+    assert "FAIL:" in unset_combined and "Fix:" in unset_combined
+
+    # 4. Explicit missing signing key path without --no-sign fails closed with cause + fix.
     pub_key.unlink()
     bad_maint = subprocess.run(
-        [str(maint_script), str(target)],
+        [str(maint_script), str(target), "--signing-key", str(pub_key)],
         cwd=target,
         env=env,
         capture_output=True,
@@ -274,6 +303,69 @@ def test_install_guardrails_leaves_identity_and_hooks_untouched_until_maintainer
     combined = bad_maint.stdout + bad_maint.stderr
     assert bad_maint.returncode != 0
     assert "FAIL:" in combined and "Fix:" in combined
+
+
+def test_maintainer_setup_requires_explicit_signing_key_and_neutral_copy(tmp_path: Path) -> None:
+    maint_script = ROOT / "scripts/maintainer-setup.sh"
+    src = maint_script.read_text(encoding="utf-8")
+    assert "${HOME}/.ssh/id_" not in src
+    assert ".ssh/id_" not in src
+    assert ("fl" + "eet") not in src.lower()
+
+    help_res = subprocess.run(
+        [str(maint_script), "--help"], capture_output=True, text=True, check=False
+    )
+    assert help_res.returncode == 0
+    assert "FIELD_SIGNING_KEY" in help_res.stdout
+    assert "FIELD_ALLOWED_SIGNERS" in help_res.stdout
+
+    # Self-chaining global core.hooksPath refusal uses neutral wording.
+    target = tmp_path / "self-chain"
+    target.mkdir()
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh/id_ed25519.pub").write_text("synthetic-pub\n", encoding="utf-8")
+    global_cfg = tmp_path / "global.gitconfig"
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(home),
+        "GIT_CONFIG_GLOBAL": str(global_cfg),
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    subprocess.run(
+        ["git", "init", "-b", "main"], cwd=target, env=env, check=True, capture_output=True
+    )
+    subprocess.run(
+        [str(ROOT / "scripts/install-guardrails.sh"), str(target)],
+        cwd=target,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    # Implicit signing key is refused even if ~/.ssh/id_ed25519.pub exists.
+    no_key = subprocess.run(
+        [str(maint_script), str(target)], cwd=target, env=env, capture_output=True, text=True
+    )
+    assert no_key.returncode != 0 and "FAIL:" in no_key.stdout and "Fix:" in no_key.stdout
+
+    subprocess.run(
+        ["git", "config", "--global", "core.hooksPath", str(target / ".githooks")],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    self_chain = subprocess.run(
+        [str(maint_script), str(target), "--no-sign"],
+        cwd=target,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    out = self_chain.stdout + self_chain.stderr
+    assert self_chain.returncode != 0
+    assert "FAIL:" in out and "Fix:" in out
+    assert ("fl" + "eet") not in out.lower()
+    assert "separate global hooks directory" in out
 
 
 @pytest.mark.parametrize("uv_ver", ["0.9.26", "0.9.30", "0.10.0", "0.10.10"])
@@ -609,7 +701,7 @@ def test_readme_template_kit_readme_and_changelog_hygiene(tmp_path: Path) -> Non
     assert any("screenshot" in e for e in lint_project_readme(no_shot))
 
     # field-kit's own README.md must have zero internal "project N" / "Client A-E" / "ADR 010" jargon
-    # and document maintainer-setup.sh + host-guard.local.toml
+    # and document maintainer-setup.sh + host-guard.local.toml + accurate recorded-method contract
     kit_readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert not re.search(r"(?i)\bprojects?\s+\d+\b", kit_readme), (
         "field-kit README.md still contains internal 'project N' numbering"
@@ -617,9 +709,179 @@ def test_readme_template_kit_readme_and_changelog_hygiene(tmp_path: Path) -> Non
     assert "maintainer-setup.sh" in kit_readme
     assert "host-guard.local.toml" in kit_readme
     assert "host-guard.example.toml" in kit_readme
+    assert not re.search(r"recording schemas[^.]*fieldkit\.recorded_methods", kit_readme, re.S)
+    assert "llm.chat.v1" in kit_readme
+    assert "scoring methods" in kit_readme
+    assert "hosted CI execution" not in kit_readme
+    assert "never copied into a repository or CI" not in kit_readme
+
+    adr_008 = (ROOT / "docs/adr/008-licensed-font-projections.md").read_text(encoding="utf-8")
+    assert "No third-party font" not in adr_008
+    assert "brotli 1.2.1" in adr_008
+    assert "https://pypi.org/project/brotli/1.2.1/" in adr_008
+    assert "1.2.0" not in adr_008
+
+    adr_101 = (ROOT / "docs/adr/101-design-system.md").read_text(encoding="utf-8")
+    assert "Status: proposed" not in adr_101
+    assert "until the branches merge" not in adr_101
+    assert "after the branches merge" not in adr_101
+
+    deploy_readme = (ROOT / "templates/deploy/README.md").read_text(encoding="utf-8")
+    assert "no active application or session-authority implementation" not in deploy_readme
 
     changelog = ROOT / "CHANGELOG.md"
     assert changelog.is_file(), "CHANGELOG.md is missing"
     changelog_text = changelog.read_text(encoding="utf-8")
     assert "maintainer-setup.sh" in changelog_text
     assert "host-guard.local.toml" in changelog_text
+    assert "fix/template-hygiene" not in changelog_text
+    assert "Added a SHA-pinned" not in changelog_text
+
+
+def test_readme_lint_gate_codes_non_enumerating_and_external_policy(tmp_path: Path) -> None:
+    from fieldkit.readme_lint import lint_project_readme
+
+    lint_src = (ROOT / "python/fieldkit/readme_lint.py").read_text(encoding="utf-8")
+    assert not re.search(r"G-\(\?:", lint_src), (
+        "readme_lint.py must not enumerate internal gate names in a regex alternation"
+    )
+    assert r"\bG-[A-Z]{3,}\b" in lint_src
+
+    template_text = (ROOT / "templates/README.project.md").read_text(encoding="utf-8")
+    rendered = (
+        template_text.replace("<repo-slug>", "example-service")
+        .replace("<Fictional Company Name>", "Cotter & Key")
+        .replace("<one-sentence fictional trade>", "fictional industrial parts distributor")
+        .replace("<seed-id>", "example-seed-v1")
+    )
+
+    for gated in ("Approved at G-ALPHA.", "Cleared G-BRAVO."):
+        errs = lint_project_readme(rendered + "\n" + gated + "\n")
+        assert any("internal_jargon" in e for e in errs), f"Failed to flag {gated!r}: {errs}"
+
+    for benign in ("G-force sensor", "G-20 dataset", "g-zip archive", "G-Suite export"):
+        assert lint_project_readme(rendered + "\n" + benign + "\n") == [], (
+            f"False positive on benign token {benign!r}"
+        )
+
+    policy = tmp_path / "extra-terms.txt"
+    policy.write_text("# owner-managed synthetic policy\nBlockedTokenQuasar\n", encoding="utf-8")
+    assert lint_project_readme(rendered, extra_terms=policy) == []
+
+    policy_errs = lint_project_readme(rendered + "\nBlockedTokenQuasar\n", extra_terms=policy)
+    assert any("internal_jargon" in e for e in policy_errs)
+    assert all("BlockedTokenQuasar" not in e for e in policy_errs)
+
+    with pytest.raises(ValueError):
+        lint_project_readme(rendered, extra_terms=tmp_path / "absent-policy.txt")
+
+    empty_policy = tmp_path / "empty.txt"
+    empty_policy.write_text("# comments only\n\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        lint_project_readme(rendered, extra_terms=empty_policy)
+
+    clean_file = tmp_path / "README-clean.md"
+    clean_file.write_text(rendered, encoding="utf-8")
+    ok_cli = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "fieldkit.cli",
+            "readme-lint",
+            str(clean_file),
+            "--extra-terms",
+            str(policy),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert ok_cli.returncode == 0 and ok_cli.stdout.strip() == "PASS"
+
+    bad_file = tmp_path / "README-bad.md"
+    bad_file.write_text(rendered + "\nBlockedTokenQuasar\n", encoding="utf-8")
+    bad_cli = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "fieldkit.cli",
+            "readme-lint",
+            str(bad_file),
+            "--extra-terms",
+            str(policy),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert bad_cli.returncode == 1
+    assert "FAIL:" in bad_cli.stdout
+    assert "BlockedTokenQuasar" not in bad_cli.stdout + bad_cli.stderr
+
+    missing_cli = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "fieldkit.cli",
+            "readme-lint",
+            str(clean_file),
+            "--extra-terms",
+            str(tmp_path / "absent-policy.txt"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert missing_cli.returncode == 1
+    assert missing_cli.stdout.strip() == "FAIL"
+    assert "absent-policy.txt" not in missing_cli.stdout + missing_cli.stderr
+
+
+def test_no_internal_programme_references_in_docs_or_code() -> None:
+    targets = [
+        *sorted((ROOT / "docs/adr").glob("*.md")),
+        ROOT / "templates/deploy/README.md",
+        ROOT / "python/fieldkit/session.py",
+        ROOT / "packages/design/README.md",
+        ROOT / "packages/design/src/marks.ts",
+        ROOT / "packages/design/tokens/tokens.json",
+        ROOT / "packages/design/src/tokens.ts",
+        ROOT / "packages/design/tools/subset_fonts.py",
+        ROOT / "packages/design/fonts/SOURCES.json",
+        ROOT / "packages/design/test/fonts.test.ts",
+        ROOT / "packages/design/test/hub-bar.test.ts",
+        ROOT / "packages/design/test/tokens.test.ts",
+    ]
+    banned = [
+        re.compile(r"(?i)\bprojects?\s+#?\d+\b"),
+        re.compile(r"(?i)\bp07/"),
+        re.compile(r"(?i)\bplatform(?:'s\s+pinned)?\s+ADR\b"),
+        re.compile(r"(?i)\bADR\s*0?10\b"),
+        re.compile(r"\bN-01\b"),
+        re.compile(r"(?i)Engagement\s+[A-E]\b"),
+        re.compile(r"(?i)\bClients?\s+[A-E]\b"),
+        re.compile(r"(?i)platform operations decision"),
+    ]
+    hits: list[str] = []
+    for path in targets:
+        text = path.read_text(encoding="utf-8")
+        rel = path.relative_to(ROOT).as_posix()
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for pat in banned:
+                if pat.search(line):
+                    hits.append(f"{rel}:{lineno}: matched {pat.pattern}")
+    adr_102 = (ROOT / "docs/adr/102-session-authority.md").read_text(encoding="utf-8")
+    if "(ADR 005)" in adr_102:
+        hits.append("docs/adr/102-session-authority.md: matched (ADR 005)")
+    assert hits == [], "Internal programme references remain:\n" + "\n".join(hits)
+
+
+def test_package_manifests_declare_spdx_licenses() -> None:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"].get("license") == "MIT"
+    assert pyproject["project"].get("license-files") == ["LICENSE"]
+
+    root_pkg = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+    assert root_pkg.get("private") is True
+    assert root_pkg.get("license") == "MIT"
+
+    design_pkg = json.loads((ROOT / "packages/design/package.json").read_text(encoding="utf-8"))
+    assert design_pkg.get("private") is True
+    assert design_pkg.get("license") == "MIT AND OFL-1.1"

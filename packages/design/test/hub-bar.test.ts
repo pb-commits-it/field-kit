@@ -9,7 +9,7 @@ const doc = (html: string): Document => new JSDOM(`<!doctype html><body>${html}<
 const full = hubBarHTML({
   homeHref: '/',
   homeLabel: 'field: all 12 projects',
-  crumbs: ['Field deployment portfolio', 'Engagement A · Cotter & Key'],
+  crumbs: ['Field deployment portfolio', 'Industrial Supply · Cotter & Key'],
   links: [{ href: '/', label: '12 projects', widePrefix: 'All ', current: true }],
 });
 
@@ -44,7 +44,7 @@ test('crumbs are escaped text separated by drawn, hidden separators', () => {
   assert.equal(crumbs?.querySelectorAll('span:not(.fk-hub-crumbs-sep)').length, 2);
   assert.equal(crumbs?.querySelectorAll('.fk-hub-crumbs-sep[aria-hidden="true"]').length, 1);
   assert.equal(crumbs?.querySelector('.fk-hub-crumbs-sep')?.textContent, '');
-  assert.equal(crumbs?.textContent, 'Field deployment portfolioEngagement A · Cotter & Key');
+  assert.equal(crumbs?.textContent, 'Field deployment portfolioIndustrial Supply · Cotter & Key');
 });
 
 test('links mark the current page and keep the wide-screen prefix in its own span', () => {

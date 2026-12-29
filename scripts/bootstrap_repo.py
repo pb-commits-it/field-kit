@@ -49,7 +49,7 @@ def remote_url(repo: str) -> str:
 def prepare(target: Path, license_file: Path | None, repo_name: str | None = None) -> None:
     # TODO for each adoption: supply the exact license file selected by the owner.
     if license_file is None or not license_file.is_file() or not license_file.read_bytes().strip():
-        raise ValueError("Paul must select a license before preparing main")
+        raise ValueError("repository owner must select a license before preparing main")
     if target.exists():
         raise ValueError("bootstrap target must be a new directory")
     heading = readme(repo_name or target.name)

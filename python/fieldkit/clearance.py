@@ -1,4 +1,4 @@
-"""Authenticated local name clearance without putting the private policy in CI."""
+"""Authenticated local name clearance without exposing the private policy."""
 
 from __future__ import annotations
 
@@ -184,7 +184,7 @@ def verify_receipt(
 
 
 def verify_release(manifest_path: Path, trusted_keys_path: Path, tag: str) -> None:
-    """Tag CI binds both the signed clearance and exact publication inventory."""
+    """Offline release-tag verification binds both the signed clearance and exact publication inventory."""
     root = repository_root(manifest_path.parent)
     if (
         manifest_path.name != "release.json"

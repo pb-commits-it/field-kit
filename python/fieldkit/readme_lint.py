@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
+
+from .name_check import check_text
 
 BANNED_JARGON_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ADR 010 reference", re.compile(r"(?i)\bADR[\s-]*0?10\b")),
@@ -10,7 +13,7 @@ BANNED_JARGON_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("lettered Engagement A-E label", re.compile(r"(?i)\bEngagement\s+[A-E]\b")),
     ("numbered Project N reference", re.compile(r"(?i)\bProjects?\s+#?\d+\b")),
     ("build Slice N reference", re.compile(r"(?i)\bSlices?\s+\d+(?:\.\d+)?\b")),
-    ("internal gate label", re.compile(r"\bG-(?:DESIGN|ARCH|PLAN|MERGE|PRD|SEC|DEPLOY)\b")),
+    ("internal gate code", re.compile(r"\bG-[A-Z]{3,}\b")),
 )
 
 _IMAGE_SLOT_RE = re.compile(r"!\[[^\]]+\]\([^)]+\)")
@@ -22,8 +25,11 @@ _HEADING_PREREQ_RE = re.compile(r"(?im)^(?:##+|###+|\*\*)\s*Prerequisites\b")
 _UNFILLED_PLACEHOLDER_RE = re.compile(r"<(?:repo-slug|Fictional Company Name|seed-id)>")
 
 
-def lint_project_readme(text: str) -> list[str]:
+def lint_project_readme(text: str, *, extra_terms: Path | None = None) -> list[str]:
     """Return a list of hygiene violations in a consumer project's README.md."""
+    if extra_terms is not None and not check_text("", extra_terms):
+        raise ValueError("external README lint policy unavailable")
+
     errors: list[str] = []
 
     if _UNFILLED_PLACEHOLDER_RE.search(text):
@@ -48,5 +54,7 @@ def lint_project_readme(text: str) -> list[str]:
         for label, pattern in BANNED_JARGON_PATTERNS:
             if pattern.search(line):
                 errors.append(f"internal_jargon:{lineno}: found {label}")
+        if extra_terms is not None and not check_text(line, extra_terms):
+            errors.append(f"internal_jargon:{lineno}: matched external policy term")
 
     return errors

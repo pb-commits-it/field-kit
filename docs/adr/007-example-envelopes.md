@@ -2,9 +2,9 @@
 
 Status: owner direction recorded 2026-12-18.
 
-The platform's pinned ADR 003 describes real recordings and remains unchanged.
+The recorded-evidence contract (ADR 002) describes real recordings and remains unchanged.
 `field.recorded-run.v1` retains that envelope and admits only captured evidence.
-This narrows the kit's earlier acceptance; it does not change the platform ADR.
+This narrows the kit's earlier acceptance; it does not change the `field.recorded-run.v1` captured-run schema.
 
 Unexecuted illustrations use `field.example-run.v1`: the same graph, release
 binding, privacy checks, failure census and aggregate recomputation, with

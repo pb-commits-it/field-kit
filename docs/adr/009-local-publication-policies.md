@@ -5,9 +5,9 @@ Owner-controlled attribution and setup term lists live outside the repository at
 same normalized content matching as the private name checker: token and phrase
 boundaries without fuzzy matching. Policies must exist and contain usable terms.
 The checker never prints terms, matches or policy digests. Tests use fictional
-terms; CI never receives these lists.
+terms; non-private history checks (`scripts/guardrails.py history` without `--private`) never read these lists.
 
-Local message and ref checks use the attribution list. CI enforces generic
+Local message and ref checks use the attribution list. Non-private history checks enforce generic
 co-author trailers and attribution lines beginning with the generated-with/by
 forms, without a list of names. Original message bytes are checked even if a
 preceding configured hook rewrites the message. Failure from that hook propagates.

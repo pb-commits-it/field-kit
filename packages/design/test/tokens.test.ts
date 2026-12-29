@@ -38,7 +38,7 @@ test('the TS pairs carry the resolved hex of each colour they name', () => {
 });
 
 test('every client group has an ink and a ground the hub can use', () => {
-  // Client A's ground is its catalogue paper; the others name it ground.
+  // Palette a (Cotter & Key) names its ground paper; palettes b-e name it ground.
   assert.ok(color.a.ink && color.a.paper && color.a.green);
   for (const g of ['b', 'c', 'd', 'e'] as const) {
     assert.match(color[g].ink, /^#[0-9a-f]{6}$/);

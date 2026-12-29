@@ -4,8 +4,8 @@
 set -eu
 
 target="."
-signing_key="${HOME}/.ssh/id_ed25519_personal_signing.pub"
-allowed_signers="${HOME}/.config/git/allowed_signers"
+signing_key="${FIELD_SIGNING_KEY:-}"
+allowed_signers="${FIELD_ALLOWED_SIGNERS:-${HOME}/.config/git/allowed_signers}"
 enable_sign=1
 
 while [ $# -gt 0 ]; do
@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      printf '%s\n' "Usage: scripts/maintainer-setup.sh [target-repo] [--signing-key PATH] [--allowed-signers PATH] [--no-sign]"
+      printf '%s\n' "Usage: scripts/maintainer-setup.sh [target-repo] [--signing-key PATH] [--allowed-signers PATH] [--no-sign] (env: FIELD_SIGNING_KEY, FIELD_ALLOWED_SIGNERS)"
       exit 0
       ;;
     -*)
@@ -64,7 +64,7 @@ if [ -n "$current_hooks" ] && [ "$current_hooks" != ".githooks" ] && [ "$current
   exit 1
 fi
 
-if [ -z "$current_hooks" ]; then
+if [ -z "$current_hooks" ] && [ -z "$inherited_hooks" ]; then
   default_hooks=$(git -C "$root" rev-parse --git-path hooks)
   case "$default_hooks" in
     /*) ;;
@@ -79,12 +79,16 @@ if [ -z "$current_hooks" ]; then
 fi
 
 if [ "$enable_sign" -eq 1 ]; then
+  if [ -z "$signing_key" ]; then
+    printf '%s\n' "FAIL: no SSH signing public key configured. Fix: pass '--signing-key PATH', set FIELD_SIGNING_KEY, or pass '--no-sign' for unsigned local test sandboxes."
+    exit 1
+  fi
   if [ ! -f "$signing_key" ]; then
-    printf '%s\n' "FAIL: SSH signing public key '$signing_key' was not found. Fix: pass '--signing-key PATH', provision the key, or pass '--no-sign' for unsigned local test sandboxes."
+    printf '%s\n' "FAIL: SSH signing public key '$signing_key' was not found. Fix: pass '--signing-key PATH', set FIELD_SIGNING_KEY, or pass '--no-sign' for unsigned local test sandboxes."
     exit 1
   fi
   if [ ! -f "$allowed_signers" ]; then
-    printf '%s\n' "FAIL: allowed signers file '$allowed_signers' was not found. Fix: create '$allowed_signers' or pass '--allowed-signers PATH'."
+    printf '%s\n' "FAIL: allowed signers file '$allowed_signers' was not found. Fix: create '$allowed_signers', set FIELD_ALLOWED_SIGNERS, or pass '--allowed-signers PATH'."
     exit 1
   fi
 fi
@@ -93,7 +97,7 @@ if [ -z "$chained_hooks" ] && [ -n "$inherited_hooks" ] && [ "$inherited_hooks" 
   resolved_chain=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).expanduser().resolve())' "$inherited_hooks")
   resolved_githooks=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve())' "$root/.githooks")
   if [ "$resolved_chain" = "$resolved_githooks" ]; then
-    printf '%s\n' "FAIL: global core.hooksPath already points to '$root/.githooks'. Fix: point global core.hooksPath to your fleet hooks directory instead."
+    printf '%s\n' "FAIL: global core.hooksPath already points to '$root/.githooks'. Fix: point global core.hooksPath to a separate global hooks directory instead."
     exit 1
   fi
   git -C "$root" config --local fieldkit.chainedHooksPath "$resolved_chain"

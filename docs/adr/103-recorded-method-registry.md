@@ -2,10 +2,10 @@
 
 Status: owner direction recorded 2026-12-18.
 
-Platform ADR 010 §1 establishes that standalone projects define their own
-project-specific scoring methods without hard-coding project identifiers in
-`field-kit`, while ADR 010 §3 defines the `llm.chat.v1` profile and specifies
-that a bundle's trace consists of its ordered events and source references.
+Standalone projects define their own project-specific scoring methods without
+hard-coding project identifiers in `field-kit`, while the `llm.chat.v1` profile
+specifies that a bundle's trace consists of its ordered events and source
+references.
 
 Both `field.recorded-run.v1` and `field.example-run.v1` remain unreleased in
 `0.1.0`. Because all three changes below relax earlier kit-only restrictions
@@ -33,7 +33,7 @@ schema version bump:
      plugin, and fails closed with `Unverified method: <method>` when no verifier
      is registered for the bundle's method.
 2. **Optional `payload.trace.projection` (omitted when absent, never `null`).**
-   Per ADR 010 §3, `payload.trace` requires `schema` and `events` (`0..N-1`
+   `payload.trace` requires `schema` and `events` (`0..N-1`
    contiguous sequence numbers and verified `source` file references). When
    `projection` is omitted, no separate `field.trace.v1` projection file is
    required. When `projection` is present, it must be a valid `field.trace.v1`

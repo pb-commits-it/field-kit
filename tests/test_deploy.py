@@ -21,7 +21,7 @@ def fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
         f"pid {source}/nginx.pid;\nevents {{ }}\nhttp {{ include {source}/conf.d/*.conf; include {source}/sites-enabled/*; }}\n"
     )
     (source / "conf.d/default.conf").write_text(
-        "server { listen 80 default_server; server_name example.invalid; location /arcade/ { return 200; } }\n"
+        "server { listen 80 default_server; server_name example.invalid; location /existing-app/ { return 200; } }\n"
     )
     (source / "sites-available/extra.conf").write_text(
         "server { listen 80; server_name extra.example.invalid; }\n"
@@ -92,7 +92,7 @@ def test_scratch_fixture_is_separate_and_preserves_live_files(
     assert str(source) not in config
     assert str(scratch / "conf.d/default.conf") in config
     assert str(scratch / "sites-available/extra.conf") in config
-    assert "/arcade/" in (scratch / "conf.d/default.conf").read_text()
+    assert "/existing-app/" in (scratch / "conf.d/default.conf").read_text()
     assert (scratch / "fixture-command.json").exists()
 
 
@@ -168,17 +168,17 @@ def test_scratch_preserves_modules_order_and_replaces_existing_vhost(fixture, tm
     ).read_text() == "load_module modules/ngx_example.so;\n"
 
 
-def test_nginx_118_fixture_rejects_e_but_scratch_uses_supported_options(fixture, tmp_path):
+def test_nginx_without_e_flag_fixture_uses_supported_options(fixture, tmp_path):
     source, candidate, binary = fixture
     binary.write_text(
         binary.read_text()
         .replace(
             "print('nginx version: fixture 1.24\\n  -e filename  error log')",
-            "print('nginx version: fixture 1.18')",
+            "print('nginx version: fixture legacy')",
         )
         .replace("'-e' in arguments", "'-e' not in arguments")
     )
-    assert invoke(source, candidate, tmp_path / "scratch-118", binary).returncode == 0
+    assert invoke(source, candidate, tmp_path / "scratch-legacy", binary).returncode == 0
 
 
 def test_nginx_existing_field_include_can_use_os_ancestor_alias(fixture, tmp_path):
@@ -193,3 +193,12 @@ def test_nginx_existing_field_include_can_use_os_ancestor_alias(fixture, tmp_pat
     assert invoke(alias / source.name, candidate, scratch, binary).returncode == 0
     assert (scratch / "conf.d/field.drbee.me.conf").read_text() == candidate.read_text()
     assert "field-candidate.conf" not in (scratch / "nginx.conf").read_text()
+
+
+def test_deploy_docs_and_fixtures_neutral() -> None:
+    co_tenant = "arc" + "ade"
+    legacy_ver = "1." + "18"
+    for rel in ("templates/deploy/README.md", "tests/test_deploy.py"):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert co_tenant not in text.lower(), f"{rel} still mentions co-tenant route"
+        assert legacy_ver not in text, f"{rel} still discloses specific legacy nginx version"

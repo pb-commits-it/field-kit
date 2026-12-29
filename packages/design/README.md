@@ -8,7 +8,7 @@ It is plain CSS, SVG and small typed TypeScript functions that return markup, so
 
 | Path | What it is |
 |---|---|
-| `tokens/tokens.json` | The one source for every token: palettes (the hub, client A in full, clients B to E lighter), the declared colour pairings, type, spacing, layout and the focus ring. |
+| `tokens/tokens.json` | The one source for every token: palettes (the hub, palette a (Cotter & Key) in full, palettes b to e lighter), the declared colour pairings, type, spacing, layout and the focus ring. |
 | `css/tokens.css`, `src/tokens.ts` | The same tokens as CSS custom properties (`--fk-…`) and as typed constants, both written from the JSON by `npm run tokens`. |
 | `css/fonts.css`, `fonts/` | Five self-hosted, subset OFL faces with their licences and `fonts/SOURCES.json`. |
 | `css/base.css` | Semantic light/dark theme properties (`prefers-color-scheme: dark` and `[data-theme="dark"]` / `[data-theme="light"]`), focus ring, screen-reader text and the skip link. |
@@ -50,7 +50,7 @@ On a dark ground, add `fk-on-dark` to the container so the focus ring turns hold
 npm run check     # typecheck, then every test
 ```
 
-The tests check that the CSS and TypeScript tokens match the JSON, that every declared pairing meets WCAG AA for its kind, that every SVG parses and is vector only, that the plate text is exactly "Demo · fictional client", and that the fonts match their records and fit a byte budget (72 KiB in all, 36 KiB for the hub's first view; the reasoning is in ADR 101). One test checks the kit's `<field-demo-label>` element and is skipped by name until that module is on the same branch; set `FIELD_KIT_DEMO_LABEL` to its path to run it sooner.
+The tests check that the CSS and TypeScript tokens match the JSON, that every declared pairing meets WCAG AA for its kind, that every SVG parses and is vector only, that the plate text is exactly "Demo · fictional client", and that the fonts match their records and fit a byte budget (72 KiB in all, 36 KiB for the hub's first view; the reasoning is in ADR 101). One contract test checks the kit's `<field-demo-label>` element automatically whenever `packages/typescript/src/demo-label.ts` is present on `main` (set `FIELD_KIT_DEMO_LABEL` to override its path).
 
 ## Licence
 

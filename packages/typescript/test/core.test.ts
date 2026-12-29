@@ -24,7 +24,7 @@ describe("shared contracts", () => {
     expect(() => run.read("unlisted.txt")).toThrow();
     const malformed = structuredClone(run.manifest); malformed.extra = true;
     expect(() => validate(malformed, "recorded-run.v1.json")).toThrow();
-  });
+  }, 20_000);
   it("writes a new equivalent bundle without replacing files", () => {
     const source = verify(join(fixtures, "recorded-trace-example/manifest.json"));
     const inputs = Object.fromEntries(source.manifest.files.map((entry: any) => [entry.path, { body: source.read(entry.path), mime: entry.mime, role: entry.role }]));

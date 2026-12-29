@@ -38,34 +38,6 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "policy",
-            "integration_id": 15368
-          },
-          {
-            "context": "attribution-identity",
-            "integration_id": 15368
-          },
-          {
-            "context": "secret-scan",
-            "integration_id": 15368
-          },
-          {
-            "context": "lint",
-            "integration_id": 15368
-          },
-          {
-            "context": "types",
-            "integration_id": 15368
-          },
-          {
-            "context": "tests",
-            "integration_id": 15368
-          },
-          {
-            "context": "build",
-            "integration_id": 15368
-          },
-          {
             "context": "review/independent"
           }
         ]

@@ -18,19 +18,19 @@ flowchart LR
 
 ## Adopt the kit
 
-**Prerequisites:** Python `>=3.12,<3.14` (managed via `uv`), `uv` in the tested range `>=0.9.26,<0.11.0`, Node.js `24.8.0`, and `npm` `11.6.0` on macOS `arm64` or Linux `x86_64`. Primary development uses the pinned `3.12.12` standalone build; compatibility tests also run on `3.13.11`.
+**Prerequisites:** Python `>=3.12,<3.14` (managed via `uv`), `uv` in the tested range `>=0.9.26,<0.11.0`, Node.js `24.8.0`, and `npm` `11.6.0` on macOS `arm64` or Linux `x86_64`. Primary development uses the pinned `3.12.12` standalone build; compatibility tests run locally on `3.13.11` via `FIELD_PYTHON=3.13.11`.
 
 ```sh
 scripts/setup.sh fullstack
 scripts/verify.sh
 ```
 
-`scripts/setup.sh` obtains the digest-pinned Python build in `.toolchain/`, installs Python dependencies with `uv sync --locked`, installs web dependencies (including `devDependencies` even when `NODE_ENV=production` is set) with `npm ci --include=dev --ignore-scripts`, checks the loaded SQLite contract, and installs the local `.toolchain/bin/gitleaks` scanner. Every setup failure prints its cause and how to fix it. **Setup never modifies Git identity, commit signing, or `core.hooksPath` for a normal user.**
+`scripts/setup.sh` obtains the digest-pinned Python build in `.toolchain/`, installs Python dependencies with `uv sync --locked`, installs root web dependencies (including `devDependencies` even when `NODE_ENV=production` is set) with `npm ci --include=dev --ignore-scripts`, checks the loaded SQLite contract, runs `scripts/setup-guardrail-tools.sh` to provision `.toolchain/guardrails/`, and installs the local `.toolchain/bin/gitleaks` scanner. `packages/design` maintains its own `npm ci --include=dev` lockfile. Every setup preflight check prints its cause and how to fix it. **Setup never modifies Git identity, commit signing, or `core.hooksPath` for a normal user.**
 
-Maintainers who author commits in this repository or a consuming checkout opt into repo-local identity (`pb-commits-it`), SSH commit signing, and `.githooks` activation explicitly:
+Maintainers who author commits in this repository or a consuming checkout opt into repo-local identity (`pb-commits-it`), SSH commit signing, and `.githooks` activation explicitly (passing `--signing-key` or setting `FIELD_SIGNING_KEY`):
 
 ```sh
-scripts/maintainer-setup.sh .
+scripts/maintainer-setup.sh . --signing-key /path/to/signing-key.pub
 ```
 
 `scripts/maintainer-setup.sh` writes only `--local` Git configuration (never `--global`) and chains any existing global `core.hooksPath` under `fieldkit.chainedHooksPath`.
@@ -40,12 +40,13 @@ A consuming repository installs the Python wheel or TypeScript package from a pi
 ```sh
 /path/to/field-kit/scripts/install-guardrails.sh /path/to/project
 python3 /path/to/field-kit/scripts/scaffold_ci.py python /path/to/project
-# Choose python, web-static or fullstack for the code the project actually uses.
+# Choose python, web-static or fullstack for the code the project actually uses
+# (installs local toolchain and guardrail files only; zero GitHub Actions workflows).
 # Maintainers then opt into local commit identity, signing and hooks:
-/path/to/project/scripts/maintainer-setup.sh /path/to/project
+/path/to/project/scripts/maintainer-setup.sh /path/to/project --signing-key /path/to/signing-key.pub
 ```
 
-The project supplies its own dependency manifests and lockfiles first, and starts its documentation from `templates/README.project.md` (checked with `uv run --locked field-kit readme-lint README.md` so every project includes a plain-language introduction, a screenshot slot, Prerequisites, and a `Limits` section with zero internal jargon). Scaffolding copies only the chosen workflow/toolchain profile and refuses conflicting files or irrelevant ecosystem lockfiles.
+The project supplies its own dependency manifests and lockfiles first, and starts its documentation from `templates/README.project.md` (checked with `uv run --locked field-kit readme-lint README.md` so every project includes a plain-language introduction, a screenshot slot, Prerequisites, and a `Limits` section with zero internal jargon). Scaffolding copies only the chosen local toolchain and guardrail profile (with zero GitHub Actions workflows) and refuses conflicting files, pre-existing workflow files, or irrelevant ecosystem lockfiles.
 
 ## Local host guards and negative fault controls
 
@@ -77,18 +78,18 @@ The generic trace projection uses `field.trace.v1`. Downstream trace compatibili
 
 When enabled via `scripts/maintainer-setup.sh`, all hooks run any configured preceding hook first. Identity checks require the personal noreply author and committer; only an actual merge may use GitHub's exact web-flow committer, with the personal noreply author email still required. Message checks reject attribution, assistant names and co-author trailers. Push checks inspect pushed ref names, annotated tag objects and every pushed commit, including intermediate snapshots, and run gitleaks, forbidden-path checks and the local confidential name checker. Missing policies and scanner failures return nonzero. Name checks emit only a decision and never disclose matching text. Binary files need a tracked `field.binaries.v1` manifest; only licensed fonts with matching bytes and a passing name-table projection are admitted ([ADR 008](docs/adr/008-licensed-font-projections.md)).
 
-Local maintainer hooks require owner-managed `~/.config/field-deployment/attribution-terms.txt` and `setup-terms.txt`, in addition to the private name list used for publication scans. These files are never copied into a repository or CI.
+Local maintainer hooks require owner-managed `~/.config/field-deployment/attribution-terms.txt` and `setup-terms.txt`, in addition to the private name list used for publication scans. These files are never copied into a repository.
 
 The setup check uses `.field/setup-baseline.json` (`field.setup-baseline.v1`) to record the repository's tip at adoption ([ADR 009](docs/adr/009-local-publication-policies.md)).
 
-Workflows are JSON-formatted YAML so the policy checker can parse them strictly with the standard library. They use full Action commit pins, read-only default permissions, GitHub-hosted runners and no credential-bearing fork workflow.
+Hosted GitHub Actions is permanently disabled across this kit and its consumer profiles. `scripts/check_workflows.py` (invoked by `scripts/verify.sh`) enforces the fail-closed zero-workflows policy, rejecting any files or symlinks under `.github/workflows/`.
 
-`scripts/bootstrap-repo.sh` implements the initial main procedure in [ADR 006](docs/adr/006-initial-main-and-web-merges.md). `templates/rulesets/` contains unapplied rulesets; `scripts/apply-rulesets.sh pb-commits-it/<repo>` and `scripts/post-review-status.sh pb-commits-it/<repo> <pr-number> <review.json>` ([ADR 003](docs/adr/003-clearance-and-review.md)) are human-authorized later operations, never setup or CI steps.
+`scripts/bootstrap-repo.sh` implements the initial main procedure in [ADR 006](docs/adr/006-initial-main-and-web-merges.md). `templates/rulesets/` contains unapplied rulesets; `scripts/apply-rulesets.sh pb-commits-it/<repo>` and `scripts/post-review-status.sh pb-commits-it/<repo> <pr-number> <review.json>` ([ADR 003](docs/adr/003-clearance-and-review.md)) are human-authorized later operations, never setup steps.
 
 ## Evidence and limits
 
-Tests cover setup isolation, `uv` version-range handling, actionable failure diagnostics, local host-guard configuration, production fault-switch auditing, README linting, dark-theme contrast, hook acceptance/rejection, bundle corruption, release signatures, workflow policy failures, synthetic determinism, web-component behavior and scratch nginx configuration handling. `scripts/verify.sh` runs lint, types, tests, builds and the recording verifier, stopping on any failed command.
+Tests cover setup isolation, `uv` version-range handling, actionable failure diagnostics, local host-guard configuration, production fault-switch auditing, README linting, dark-theme contrast, hook acceptance/rejection, bundle corruption, release signatures, zero-workflow policy checks, synthetic determinism, web-component behavior and scratch nginx configuration handling. `scripts/verify.sh` runs lint, types, tests, builds and the recording verifier, stopping on any failed command.
 
-Deployment templates in [templates/deploy](templates/deploy/README.md) remain drafts. Their fixture tests do not prove server syntax, Linux isolation, ext4 crash recovery, capacity or certificate renewal. Additional domain-specific recording schemas (such as cluster-egress or document-ingestion envelopes) are registered by their respective consumer packages via `fieldkit.recorded_methods` and are rejected when no plugin is installed. Public naming clearance, signing-key provisioning, active GitHub rulesets, hosted CI execution, publication and server deployment remain later approved operations.
+Deployment templates in [templates/deploy](templates/deploy/README.md) remain drafts. Their fixture tests do not prove server syntax, Linux isolation, ext4 crash recovery, capacity or certificate renewal. Both `field.recorded-run.v1` and `field.example-run.v1` fix `identity.profile` and `payload.profile` to `llm.chat.v1`; other domain-specific recording envelopes require separate schemas and are rejected by the current validator. Consumer packages register additional evaluation scoring methods via the `fieldkit.recorded_methods` Python entry-point group (or `VerifyOptions.methods` in TypeScript), and bundles referencing an unregistered scoring method fail closed. Verification runs offline locally via `scripts/verify.sh` and local security scans; while `field-kit` itself is published, public naming clearance, release-clearance signing-key provisioning (`release/trusted-clearance-keys.json` starts empty `{}`), active GitHub rulesets, and server deployment remain explicit owner-approved operations for releases and adopting repositories.
 
-To upgrade an existing kit installation, run `scripts/install-guardrails.sh --upgrade-from <prior-kit-sha> /path/to/consumer` from a clean, committed kit checkout, followed by `scripts/setup-guardrail-tools.sh` in the consumer repository with `uv` (`>=0.9.26,<0.11.0`). Maintainers who want local commit hooks and SSH signing active in a fresh clone run `scripts/maintainer-setup.sh /path/to/consumer`.
+To upgrade an existing kit installation, run `scripts/install-guardrails.sh --upgrade-from <prior-kit-sha> /path/to/consumer` from a clean, committed kit checkout, followed by `scripts/setup-guardrail-tools.sh` in the consumer repository with `uv` (`>=0.9.26,<0.11.0`). Maintainers who want local commit hooks and SSH signing active in a fresh clone run `scripts/maintainer-setup.sh /path/to/consumer --signing-key /path/to/signing-key.pub` (or set `FIELD_SIGNING_KEY`).

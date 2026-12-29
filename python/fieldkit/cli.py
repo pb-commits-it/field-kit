@@ -43,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     fault_audit.add_argument("paths", nargs="+", type=Path)
     readme_cmd = commands.add_parser("readme-lint")
     readme_cmd.add_argument("readme", type=Path)
+    readme_cmd.add_argument("--extra-terms", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
         if args.command == "recorded":
@@ -78,7 +79,9 @@ def main(argv: list[str] | None = None) -> int:
             print("PASS")
             return 0
         elif args.command == "readme-lint":
-            issues = lint_project_readme(args.readme.read_text(encoding="utf-8"))
+            issues = lint_project_readme(
+                args.readme.read_text(encoding="utf-8"), extra_terms=args.extra_terms
+            )
             if issues:
                 for item in issues:
                     print(

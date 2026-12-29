@@ -7,7 +7,7 @@ from copy import deepcopy
 
 class FakeGitHub:
     """In-memory repository API. While private it withholds the controls the plan may
-    withhold: security settings and fork approval are refused, and configured rulesets
+    withhold: security settings are refused, and configured rulesets
     are not reported for main."""
 
     def __init__(self, controls, repo="pb-commits-it/example", private=True, exists=True):
@@ -52,8 +52,6 @@ class FakeGitHub:
                     raise self.controls.ApiError(422)
                 self.stored.setdefault(target, {}).update(deepcopy(body))
                 return None
-            if target.endswith("fork-pr-contributor-approval") and private:
-                raise self.controls.ApiError(422)
             if target.endswith("/rulesets"):
                 number = len(self.rulesets) + 1
                 self.rulesets[number] = deepcopy(body)

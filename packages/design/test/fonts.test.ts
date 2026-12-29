@@ -25,7 +25,7 @@ const manifest = JSON.parse(readFileSync(new URL('SOURCES.json', FONTS), 'utf8')
  * Byte budget for the subset faces (docs/adr/101-design-system.md, "Type").
  * Lighthouse's mobile preset simulates slow 4G: 150 ms round trips and about 1.6 Mbit/s, or 200 KB/s. The hub's
  * first view needs Instrument Sans and Martian Mono; at 36 KiB that is under 0.2 s of transfer, a small part of the
- * 2.5 s LCP target. Pages that also set client A's type (the project 7 console) load all five files: 72 KiB, under
+ * 2.5 s LCP target. Pages that also set Cotter & Key's type (such as the `durable-approval-gate` console) load all five files: 72 KiB, under
  * 0.4 s. Each limit sits about 10% above today's sizes, so a few more glyphs pass, while a new script (Latin Extended,
  * Cyrillic) or another face fails here and needs a new decision.
  */

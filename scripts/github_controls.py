@@ -406,10 +406,12 @@ def apply_settings(
 ) -> dict[str, str]:
     """Repository controls from the documented repository and Actions REST APIs.
 
-    Public mode applies every control in one pass and tolerates nothing. Private mode
-    applies the same values; secret scanning, push protection and fork approval may be
-    withheld by GitHub while private, so they are recorded as unavailable rather than
-    silently skipped. Every other control must read back exactly in both modes.
+    GitHub Actions is explicitly disabled (enabled: false) and read back in both
+    private and public modes. Public mode applies every control in one pass and
+    tolerates nothing. Private mode applies the same values; secret scanning and
+    push protection may be withheld by GitHub while private, so they are recorded
+    as unavailable rather than silently skipped. Every other control must read back
+    exactly in both modes.
     """
     repo = repository(repo)
     account()
@@ -417,24 +419,12 @@ def apply_settings(
     current = gh("api", endpoint)
     if current.get("private") is not private or current.get("full_name") != repo:
         raise ValueError("settings require the named repository with the expected visibility")
-    workflow = (
+    actions_disabled = (
         "PUT",
-        endpoint + "/actions/permissions/workflow",
-        {
-            "default_workflow_permissions": "read",
-            "can_approve_pull_request_reviews": False,
-        },
-        "settings-workflow.json",
+        endpoint + "/actions/permissions",
+        {"enabled": False},
+        "settings-actions.json",
         False,
-    )
-    fork_approval = (
-        "PUT",
-        endpoint + "/actions/permissions/fork-pr-contributor-approval",
-        {
-            "approval_policy": "all_external_contributors",
-        },
-        "settings-fork-approval.json",
-        True,
     )
     if private:
         repository_controls = [
@@ -454,8 +444,7 @@ def apply_settings(
     results: dict[str, str] = {}
     for method, target, expected, filename, limited in [
         *repository_controls,
-        workflow,
-        fork_approval,
+        actions_disabled,
     ]:
         try:
             gh("api", "--method", method, target, "--input", "-", body=expected)

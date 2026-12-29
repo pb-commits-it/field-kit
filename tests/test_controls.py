@@ -34,61 +34,70 @@ def command(
     )
 
 
+def _sample_sha_pinned_workflow() -> str:
+    return json.dumps(
+        {
+            "permissions": {"contents": "read"},
+            "on": {"push": {}},
+            "jobs": {
+                "check": {
+                    "runs-on": "ubuntu-24.04",
+                    "steps": [{"uses": "actions/checkout@" + "a" * 40}],
+                }
+            },
+        }
+    )
+
+
 @pytest.mark.parametrize(
     "violation",
     [
-        "unpinned",
-        "prohibited-trigger",
-        "permissions",
-        "self-hosted",
-        "credentials",
-        "nested-unpinned",
-        "yaml-ambiguity",
+        "ci-yml",
+        "release-yaml",
+        "nested-yml",
+        "empty-file-in-workflows",
+        "non-dir-workflows",
     ],
 )
 def test_workflow_policy_fails_nonzero(tmp_path: Path, violation: str) -> None:
     folder = tmp_path / ".github/workflows"
-    folder.mkdir(parents=True)
-    workflow = json.loads((ROOT / "templates/ci/python.yml").read_text())
-    if violation == "unpinned":
-        workflow["jobs"]["policy"]["steps"][0]["uses"] = "actions/checkout@v4"
-    elif violation == "prohibited-trigger":
-        workflow["on"] = {"pull_request_target": {}}
-    elif violation == "permissions":
-        workflow.pop("permissions")
-    elif violation == "self-hosted":
-        workflow["jobs"]["policy"]["runs-on"] = ["self-hosted", "linux"]
-    elif violation == "credentials":
-        workflow["jobs"]["policy"]["env"] = {"EXAMPLE": "${{ secrets.EXAMPLE }}"}
-    elif violation == "nested-unpinned":
-        workflow["jobs"]["policy"]["steps"] = [{"uses": "./.github/actions/example"}]
-        action = tmp_path / ".github/actions/example/action.yml"
-        action.parent.mkdir(parents=True)
-        action.write_text(
-            json.dumps({"runs": {"using": "composite", "steps": [{"uses": "actions/checkout@v4"}]}})
-        )
-    (folder / "ci.yml").write_text(
-        "permissions: read-all\n" if violation == "yaml-ambiguity" else json.dumps(workflow)
-    )
+    if violation == "non-dir-workflows":
+        folder.parent.mkdir(parents=True)
+        folder.write_text("not a directory\n")
+    else:
+        folder.mkdir(parents=True)
+        if violation == "ci-yml":
+            (folder / "ci.yml").write_text(_sample_sha_pinned_workflow())
+        elif violation == "release-yaml":
+            (folder / "release.yaml").write_text(_sample_sha_pinned_workflow())
+        elif violation == "nested-yml":
+            nested = folder / "nested"
+            nested.mkdir()
+            (nested / "extra.yml").write_text(_sample_sha_pinned_workflow())
+        elif violation == "empty-file-in-workflows":
+            (folder / "notes.txt").write_text("")
     result = command("check_workflows.py", str(tmp_path))
     assert result.returncode != 0 and result.stdout.startswith("FAIL:") and "Fix:" in result.stdout
+    assert "permanently disabled" in result.stdout
 
 
-def test_workflow_policy_accepts_all_profiles(tmp_path: Path) -> None:
-    folder = tmp_path / ".github/workflows"
-    folder.mkdir(parents=True)
-    for profile in ["python", "web-static", "fullstack"]:
-        raw = (ROOT / f"templates/ci/{profile}.yml").read_text()
-        doc = json.loads(raw)
-        assert "security" in doc["jobs"], f"{profile}.yml missing security job"
-        sec_steps = "\n".join(s.get("run", "") for s in doc["jobs"]["security"]["steps"])
-        assert "gitleaks" in sec_steps
-        if profile != "web-static":
-            assert "pip-audit" in sec_steps
-        if profile != "python":
-            assert "npm audit --omit=dev --audit-level=high" in sec_steps
-        (folder / "ci.yml").write_text(raw)
-        assert command("check_workflows.py", str(tmp_path)).returncode == 0
+def test_no_hosted_workflows_or_ci_templates_shipped(tmp_path: Path) -> None:
+    workflows_dir = ROOT / ".github/workflows"
+    assert not list(workflows_dir.glob("*.y*ml")) if workflows_dir.exists() else True
+    assert not (ROOT / "templates/ci").exists()
+    assert not (ROOT / "scripts/ci_history.py").exists()
+    root_result = command("check_workflows.py", str(ROOT))
+    assert root_result.returncode == 0 and root_result.stdout.strip() == "PASS"
+
+    absent_repo = tmp_path / "absent"
+    absent_repo.mkdir()
+    absent_result = command("check_workflows.py", str(absent_repo))
+    assert absent_result.returncode == 0 and absent_result.stdout.strip() == "PASS"
+
+    empty_dir_repo = tmp_path / "empty-dir"
+    (empty_dir_repo / ".github/workflows").mkdir(parents=True)
+    empty_result = command("check_workflows.py", str(empty_dir_repo))
+    assert empty_result.returncode == 0 and empty_result.stdout.strip() == "PASS"
 
 
 @pytest.fixture
@@ -218,7 +227,9 @@ def test_main_requires_pr_strict_checks_and_release_tags_are_locked() -> None:
     checks = types["required_status_checks"]["parameters"]
     assert checks["strict_required_status_checks_policy"]
     assert not checks["do_not_enforce_on_create"]
-    assert "review/independent" in {c["context"] for c in checks["required_status_checks"]}
+    assert {c["context"] for c in checks["required_status_checks"]} == {"review/independent"}
+    assert all(c.get("integration_id") != 15368 for c in checks["required_status_checks"])
+    assert all("integration_id" not in c for c in checks["required_status_checks"])
     tags = json.loads((ROOT / "templates/rulesets/release-tags.json").read_text())
     assert {"creation", "update", "deletion"} <= {r["type"] for r in tags["rules"]}
 
@@ -233,9 +244,10 @@ def test_runtime_mismatch_is_nonzero(tmp_path: Path) -> None:
 
 
 def test_other_check_entrypoints_fail_nonzero(tmp_path: Path) -> None:
-    malformed = tmp_path / "event.json"
-    malformed.write_text('{"after":"not-a-sha"}')
-    assert command("ci_history.py", env={"GITHUB_EVENT_PATH": str(malformed)}).returncode != 0
+    planted = tmp_path / ".github/workflows/ci.yml"
+    planted.parent.mkdir(parents=True)
+    planted.write_text(_sample_sha_pinned_workflow())
+    assert command("check_workflows.py", str(tmp_path)).returncode != 0
     result = subprocess.run(
         [
             sys.executable,
@@ -276,40 +288,47 @@ def test_scaffold_selects_only_relevant_locks(tmp_path: Path, profile: str) -> N
     for name in names:
         (tmp_path / name).write_text("{}\n")
     result = command("scaffold_ci.py", profile, str(tmp_path))
-    assert result.returncode == 0
+    assert result.returncode == 0, result.stdout + result.stderr
     assert (tmp_path / "uv.lock").exists() == (profile != "web-static")
     assert (tmp_path / "package-lock.json").exists() == (profile != "python")
-    (tmp_path / ".github/workflows/ci.yml").write_text("existing content")
+    assert not (tmp_path / ".github/workflows").exists()
+    assert not (tmp_path / "scripts/ci_history.py").exists()
+    assert (tmp_path / "scripts/check_workflows.py").is_file()
+    assert (tmp_path / "scripts/guardrails.py").is_file()
+    assert (tmp_path / "scripts/maintainer-setup.sh").is_file()
+
+    original_checker = (tmp_path / "scripts/check_workflows.py").read_bytes()
+    (tmp_path / "scripts/check_workflows.py").write_text("modified content\n")
     assert command("scaffold_ci.py", profile, str(tmp_path)).returncode != 0
+    (tmp_path / "scripts/check_workflows.py").write_bytes(original_checker)
+
+    planted = tmp_path / ".github/workflows/ci.yml"
+    planted.parent.mkdir(parents=True)
+    planted.write_text(_sample_sha_pinned_workflow())
+    planted_res = command("scaffold_ci.py", profile, str(tmp_path))
+    assert planted_res.returncode != 0
+    assert planted_res.stdout.startswith("FAIL:") and "Fix:" in planted_res.stdout
 
 
-@pytest.mark.parametrize("kind", ["file", "parent", "nested-action"])
-def test_workflow_policy_rejects_symlink_paths(tmp_path, kind):
-    folder = tmp_path / ".github/workflows"
-    folder.mkdir(parents=True)
-    workflow = json.loads((ROOT / "templates/ci/python.yml").read_text())
-    if kind == "file":
+@pytest.mark.parametrize("kind", ["workflow-file", "workflows-dir", "github-dir"])
+def test_workflow_policy_rejects_symlink_paths(tmp_path: Path, kind: str) -> None:
+    if kind == "workflow-file":
+        folder = tmp_path / ".github/workflows"
+        folder.mkdir(parents=True)
         target = tmp_path / "workflow.json"
-        target.write_text(json.dumps(workflow))
+        target.write_text(_sample_sha_pinned_workflow())
         (folder / "ci.yml").symlink_to(target)
-    elif kind == "parent":
-        actual = tmp_path / "actual"
+    elif kind == "workflows-dir":
+        (tmp_path / ".github").mkdir()
+        actual = tmp_path / "actual-workflows"
         actual.mkdir()
-        (actual / "ci.yml").write_text(json.dumps(workflow))
-        folder.rename(tmp_path / "unused-workflows")
-        folder.symlink_to(actual, target_is_directory=True)
+        (tmp_path / ".github/workflows").symlink_to(actual, target_is_directory=True)
     else:
-        workflow["jobs"]["policy"]["steps"] = [{"uses": "./linked-action"}]
-        actual = tmp_path / "actual-action"
-        actual.mkdir()
-        (actual / "action.yml").write_text(
-            json.dumps(
-                {"runs": {"using": "composite", "steps": [{"run": "true", "shell": "bash"}]}}
-            )
-        )
-        (tmp_path / "linked-action").symlink_to(actual, target_is_directory=True)
-        (folder / "ci.yml").write_text(json.dumps(workflow))
-    assert command("check_workflows.py", str(tmp_path)).returncode != 0
+        actual = tmp_path / "actual-github"
+        (actual / "workflows").mkdir(parents=True)
+        (tmp_path / ".github").symlink_to(actual, target_is_directory=True)
+    result = command("check_workflows.py", str(tmp_path))
+    assert result.returncode != 0 and result.stdout.startswith("FAIL:") and "Fix:" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -332,14 +351,17 @@ def test_ruleset_readback_accepts_defaults_but_not_policy_drift(mock_api, scenar
     assert (result.returncode == 0) == passes
 
 
-def test_workflow_policy_accepts_an_alias_above_repository_root(tmp_path):
+def test_workflow_policy_accepts_an_alias_above_repository_root(tmp_path: Path) -> None:
     actual = tmp_path / "actual"
-    folder = actual / "repo/.github/workflows"
-    folder.mkdir(parents=True)
-    (folder / "ci.yml").write_bytes((ROOT / "templates/ci/python.yml").read_bytes())
+    repo = actual / "repo"
+    repo.mkdir(parents=True)
     alias = tmp_path / "ancestor"
     alias.symlink_to(actual, target_is_directory=True)
     assert command("check_workflows.py", str(alias / "repo")).returncode == 0
+    folder = repo / ".github/workflows"
+    folder.mkdir(parents=True)
+    (folder / "ci.yml").write_text(_sample_sha_pinned_workflow())
+    assert command("check_workflows.py", str(alias / "repo")).returncode != 0
 
 
 @pytest.mark.parametrize(

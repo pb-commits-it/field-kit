@@ -283,11 +283,11 @@ def test_web_flow_identity_requires_merge_and_personal_author(repository, kind):
 @pytest.mark.parametrize(
     "author_name,author_email,web_committer,merge,passes",
     [
-        ("Paul", IDENTITY, True, True, True),
-        ("Paul", "wrong@example.invalid", True, True, False),
-        ("Paul", IDENTITY, True, False, False),
-        ("Paul", IDENTITY, False, False, False),
-        ("Paul", IDENTITY, False, True, False),
+        ("Example Maintainer", IDENTITY, True, True, True),
+        ("Example Maintainer", "wrong@example.invalid", True, True, False),
+        ("Example Maintainer", IDENTITY, True, False, False),
+        ("Example Maintainer", IDENTITY, False, False, False),
+        ("Example Maintainer", IDENTITY, False, True, False),
         ("TestWriterQuasar", IDENTITY, True, True, False),
         ("PrivateTestQuasar", IDENTITY, True, True, False),
         ("Generated " + "by Example", IDENTITY, True, True, False),
@@ -315,7 +315,7 @@ def test_web_merge_profile_name_is_scoped_and_scanned(
         assert result.stdout.startswith("FAIL:") and sha in result.stdout
         assert author_name not in result.stdout + result.stderr
     if passes or author_name.startswith("Generated "):
-        # Hosted history has no local lists; its generic attribution check remains active.
+        # Non-private history checks have no local lists; the generic attribution check remains active.
         public = run(repo, env, sys.executable, "scripts/guardrails.py", "history", sha)
         assert (public.returncode == 0) == passes
 
@@ -351,11 +351,9 @@ def test_annotated_tag_checks_object_and_pushed_ref(repository, kind):
         assert "PrivateTestQuasar" not in result.stdout + result.stderr
 
 
-def test_tag_ci_checks_annotation_even_when_event_sha_is_peeled(repository):
-    import json
-
+def test_tag_history_checks_annotation_via_ref_name(repository):
     repo, env, _ = repository
-    sha = commit(repo, env)
+    commit(repo, env)
     assert (
         run(
             repo,
@@ -369,13 +367,15 @@ def test_tag_ci_checks_annotation_even_when_event_sha_is_peeled(repository):
         ).returncode
         == 0
     )
-    event = repo / "event.json"
-    event.write_text(json.dumps({"before": "0" * 40, "after": sha, "ref": "refs/tags/v0.1.0"}))
     result = run(
         repo,
-        env | {"GITHUB_EVENT_PATH": str(event)},
+        env,
         sys.executable,
-        str(ROOT / "scripts/ci_history.py"),
+        "scripts/guardrails.py",
+        "history",
+        "refs/tags/v0.1.0",
+        "--ref",
+        "refs/tags/v0.1.0",
     )
     assert result.returncode != 0
 

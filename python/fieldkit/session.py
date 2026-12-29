@@ -1,4 +1,4 @@
-"""session/v1: the single visitor-session authority for the field host (platform ADR 006, note N-01).
+"""session/v1: the single visitor-session authority for the field host.
 
 - The ``field_visitor`` token is 32 random bytes (base64url). Only its SHA-256 is stored.
 - The cookie is ``Path=/; Secure; HttpOnly; SameSite=Strict`` with no ``Domain`` and a server-side expiry.

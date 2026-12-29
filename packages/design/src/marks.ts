@@ -113,7 +113,7 @@ type Colors = Record<string, string>;
 const c = (colors: Colors, name: string): string => colors[name] ?? 'currentColor';
 
 const CLIENT_ART: Record<ClientKey, (k: Colors) => Art> = {
-  /** Client A: the end of a shaft with its machine key seated in the keyway. */
+  /** Cotter & Key: the end of a shaft with its machine key seated in the keyway. */
   a: (k) => ({
     x: 0,
     y: 0,
@@ -127,7 +127,7 @@ const CLIENT_ART: Record<ClientKey, (k: Colors) => Art> = {
       `<circle cx="20" cy="22.6" r="4.1"${attr('fill', c(k, 'paper'))}${attr('stroke', c(k, 'ink'))} stroke-width="1.6"/>` +
       `<path d="M8.6 27.8L12.2 26.4M31.4 27.8L27.8 26.4" fill="none"${attr('stroke', c(k, 'paper'))} stroke-width="1.6" stroke-linecap="round"/>`,
   }),
-  /** Client B: a storm glass, its level line and the spout. */
+  /** Weatherglass Mutual: a storm glass, its level line and the spout. */
   b: (k) => ({
     x: 0,
     y: 0,
@@ -139,7 +139,7 @@ const CLIENT_ART: Record<ClientKey, (k: Colors) => Art> = {
       `<path d="M8.4 21.5h19.2" fill="none"${attr('stroke', c(k, 'accent'))} stroke-width="2.6"/>` +
       `<path d="M9.6 25.5a9 9 0 0 0 16.8 0Z"${attr('fill', c(k, 'ink'))}/>`,
   }),
-  /** Client C: a tipping foundry ladle and its pour. */
+  /** Ladleworks: a tipping foundry ladle and its pour. */
   c: (k) => ({
     x: 0,
     y: 0,
@@ -154,7 +154,7 @@ const CLIENT_ART: Record<ClientKey, (k: Colors) => Art> = {
       `<path d="M8.2 18.4c-1.6 4.6-1.2 8.4 1 12" fill="none"${attr('stroke', c(k, 'accent'))} stroke-width="2.6" stroke-linecap="round"/>` +
       `<circle cx="9.9" cy="33.4" r="1.8"${attr('fill', c(k, 'accent'))}/>`,
   }),
-  /** Client D: a flight of five mitre gates stepping up a canal, the last in brass. */
+  /** Five Locks Credit Union: a flight of five mitre gates stepping up a canal, the last in brass. */
   d: (k) => ({
     x: 0,
     y: 0,
@@ -168,7 +168,7 @@ const CLIENT_ART: Record<ClientKey, (k: Colors) => Art> = {
         )
         .join('') + `<path d="M2 32.6h32" fill="none"${attr('stroke', c(k, 'ink'))} stroke-width="2"/>`,
   }),
-  /** Client E: the nib of a ruling pen over the line it rules. */
+  /** Ruling Pen: the nib of a ruling pen over the line it rules. */
   e: (k) => ({
     x: 0,
     y: 0,

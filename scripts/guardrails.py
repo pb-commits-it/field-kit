@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository hooks and their CI checks; diagnostics never include scanned text."""
+"""Repository hooks and non-private history checks; diagnostics never include scanned text."""
 
 from __future__ import annotations
 

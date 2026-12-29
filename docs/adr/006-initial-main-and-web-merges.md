@@ -47,7 +47,7 @@ and evidence checks as `publish`, creates the repository private through the API
 identifier, pushes main once, and applies and reads back the same rulesets and
 settings. It never changes visibility. GitHub can withhold some controls from a
 private repository: rulesets may be refused, or configured without being reported
-for main, and secret scanning, push protection and fork approval may be refused or
+for main, and secret scanning and push protection may be refused or
 left off. Private mode records each of these in `controls.json`, with the HTTP status
 where GitHub refused, rather than skipping it silently. Every other control, and any
 ruleset that is configured, must read back exactly. While GitHub may not enforce the
@@ -65,19 +65,17 @@ without retries; the owner decides the next step.
 
 The repository settings allow merge commits, disable squash and rebase, turn off
 wiki and projects, and enable secret scanning and push protection. Public mode
-requires a public repository and tolerates no missing control. Actions use
-read-only default token permissions, cannot approve pull requests, and require
-approval for every external contributor's fork pull-request workflows. Every
+requires a public repository and tolerates no missing control. Hosted GitHub
+Actions is explicitly disabled (`PUT /repos/{owner}/{repo}/actions/permissions`
+with `{"enabled": false}`) and read back in both private and public modes. Every
 setting has a documented REST field; no requested control is silently omitted:
 
 - [Update a repository](https://docs.github.com/en/rest/repos/repos#update-a-repository):
   `allow_merge_commit`, `allow_squash_merge`, `allow_rebase_merge`, `has_wiki`,
   `has_projects`, `security_and_analysis.secret_scanning.status` and
   `security_and_analysis.secret_scanning_push_protection.status`.
-- [Default workflow permissions](https://docs.github.com/en/rest/actions/permissions#set-default-workflow-permissions-for-a-repository):
-  `default_workflow_permissions: read`, `can_approve_pull_request_reviews: false`.
-- [Fork contributor approval](https://docs.github.com/en/rest/actions/permissions#set-fork-pr-contributor-approval-permissions-for-a-repository):
-  `approval_policy: all_external_contributors`.
+- [GitHub Actions permissions for a repository](https://docs.github.com/en/rest/actions/permissions#set-github-actions-permissions-for-a-repository):
+  `enabled: false`.
 
 From the clean implementation repository root, run `scripts/bootstrap-repo.sh
 connect pb-commits-it/REPO BRANCH`. It fetches published main and refuses anything

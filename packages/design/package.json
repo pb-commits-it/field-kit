@@ -2,6 +2,7 @@
   "name": "@field-kit/design",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT AND OFL-1.1",
   "description": "Design tokens, OFL type, marks, the field hub bar and the demo plate shared by field-kit consumers.",
   "type": "module",
   "engines": {

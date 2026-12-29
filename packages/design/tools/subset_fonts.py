@@ -1,4 +1,4 @@
-"""Subset the OFL faces the hub chrome, the demo plate and client A use into small woff2 files.
+"""Subset the OFL faces the hub chrome, the demo plate and Cotter & Key use into small woff2 files.
 
 Sources are the Fontsource npm packages pinned in package.json (devDependencies, OFL-1.1). The script writes
 fonts/*.woff2, copies each package's licence to fonts/licenses/, and records every file's source, axes, glyph set,
@@ -54,7 +54,7 @@ JOBS = [
     (
         "big-shoulders-display-var.woff2",
         "Big Shoulders Display",
-        "Client A display: headings, part names, tags",
+        "Cotter & Key display: headings, part names, tags",
         "@fontsource-variable/big-shoulders-display",
         "files/big-shoulders-display-latin-wght-normal.woff2",
         {"wght": (500, 900)},
@@ -63,7 +63,7 @@ JOBS = [
     (
         "barlow-400.woff2",
         "Barlow",
-        "Client A text, regular",
+        "Cotter & Key text, regular",
         "@fontsource/barlow",
         "files/barlow-latin-400-normal.woff2",
         None,
@@ -72,7 +72,7 @@ JOBS = [
     (
         "barlow-600.woff2",
         "Barlow",
-        "Client A text, semibold",
+        "Cotter & Key text, semibold",
         "@fontsource/barlow",
         "files/barlow-latin-600-normal.woff2",
         None,

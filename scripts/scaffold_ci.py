@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install only the chosen CI profile, preserving repository-owned files and lockfiles."""
+"""Install only the chosen local verification and guardrail profile (zero GitHub Actions workflows)."""
 
 import argparse
 import shutil
@@ -30,7 +30,7 @@ def main() -> int:
         if missing:
             raise ValueError(
                 f"required ecosystem files missing for '{args.profile}': {', '.join(missing)}. "
-                "Fix: create the project manifests and lockfiles before scaffolding CI."
+                "Fix: create the project manifests and lockfiles before scaffolding the local verification profile."
             )
         if (
             args.profile == "python"
@@ -42,11 +42,32 @@ def main() -> int:
                 f"irrelevant ecosystem lockfile present for profile '{args.profile}'. "
                 "Fix: use profile 'fullstack' or remove the unused ecosystem lockfile."
             )
-        pairs = [(root / f"templates/ci/{args.profile}.yml", target / ".github/workflows/ci.yml")]
+        github_dir = target / ".github"
+        workflows_dir = github_dir / "workflows"
+        if github_dir.is_symlink() or workflows_dir.is_symlink():
+            raise ValueError(
+                "symlink found in .github/workflows path. "
+                "Fix: remove workflow symlinks; hosted GitHub Actions is permanently disabled."
+            )
+        if workflows_dir.exists() and not workflows_dir.is_dir():
+            raise ValueError(
+                ".github/workflows is not a directory. "
+                "Fix: remove .github/workflows; hosted GitHub Actions is permanently disabled."
+            )
+        if workflows_dir.is_dir():
+            for entry in sorted(workflows_dir.rglob("*")):
+                if entry.is_symlink() or (
+                    not entry.is_dir() and entry.suffix.lower() in {".yml", ".yaml"}
+                ):
+                    rel = entry.relative_to(target).as_posix()
+                    raise ValueError(
+                        f"hosted GitHub Actions workflow '{rel}' is present. "
+                        "Fix: remove all files under .github/workflows/; hosted GitHub Actions is permanently disabled."
+                    )
+        pairs: list[tuple[Path, Path]] = []
         names = [
             "scripts/check_workflows.py",
             "scripts/guardrails.py",
-            "scripts/ci_history.py",
             "scripts/install_gitleaks.py",
             "scripts/maintainer-setup.sh",
             "toolchain/gitleaks.json",
@@ -75,12 +96,6 @@ def main() -> int:
         if args.profile != "python":
             names += [".node-version"]
         pairs += [(root / name, target / name) for name in names]
-        pairs.append(
-            (
-                root / f"templates/ci/release-{args.profile}.yml",
-                target / ".github/workflows/release.yml",
-            )
-        )
         pairs.append(
             (
                 root / "release/trusted-clearance-keys.json",

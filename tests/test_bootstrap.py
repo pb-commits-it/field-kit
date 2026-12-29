@@ -118,7 +118,7 @@ def test_mock_publication_orders_single_main_push_before_verified_rulesets(
             )
 
 
-def test_bootstrap_missing_license_and_publication_approval_exit_nonzero(tmp_path):
+def test_bootstrap_missing_license_and_publication_approval_exit_nonzero(bootstrap, tmp_path):
     for args in [
         ["prepare", str(tmp_path / "new")],
         [
@@ -134,6 +134,14 @@ def test_bootstrap_missing_license_and_publication_approval_exit_nonzero(tmp_pat
         )
         assert result.returncode != 0 and result.stdout.startswith("FAIL")
     assert not (tmp_path / "new").exists()
+
+    owner_first_name = "Pa" + "ul"
+    with pytest.raises(ValueError) as exc_info:
+        bootstrap.prepare(tmp_path / "missing-license", None)
+    assert "repository owner" in str(exc_info.value)
+    assert owner_first_name not in str(exc_info.value)
+    assert owner_first_name not in (ROOT / "scripts/bootstrap_repo.py").read_text(encoding="utf-8")
+    assert owner_first_name not in (ROOT / "tests/test_guardrails.py").read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -504,8 +512,7 @@ def test_private_lifecycle_records_withheld_controls_then_requires_all_once_publ
     assert recorded["settings"] == {
         "settings-repository.json": "applied",
         "settings-security.json": "unavailable_while_private",
-        "settings-workflow.json": "applied",
-        "settings-fork-approval.json": "unavailable_while_private",
+        "settings-actions.json": "applied",
     }
     assert recorded["main_rules_reported_by_github"] is False
     # A second creation is refused by the API, and a wrong identifier is refused before
